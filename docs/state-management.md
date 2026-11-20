@@ -47,6 +47,7 @@ Pane options written to tmux:
 | `@pane_worktree_name` | SessionStart | Worktree name (if applicable) |
 | `@pane_worktree_branch` | SessionStart | Worktree branch (if applicable) |
 | `@pane_session_id` | SessionStart, UserPromptSubmit, Notification, Stop, StopFailure, PermissionDenied, CwdChanged | Agent-reported session id (skipped when subagents are active) |
+| `@pane_claude_config_dir` | SessionStart, UserPromptSubmit, Notification, Stop, StopFailure, PermissionDenied, CwdChanged (Claude only) | `CLAUDE_CONFIG_DIR` inherited by the hook; unset for the default `~/.claude`. Tells the title scanner which config directories to read |
 
 In-memory per-pane runtime state. Every field lives inside
 `PaneRuntimeState` so the whole record is dropped together when its
@@ -108,9 +109,11 @@ Per-pane file-based state:
 
 Titles are loaded off-thread immediately at startup and refreshed every 10
 seconds. Session labels use Claude's explicit `custom-title` first, then its generated
-`ai-title`, then the live-session `name`. Only transcripts for IDs present in
-`~/.claude/sessions/*.json` are read, with appended records read incrementally
-on subsequent polls. Codex labels come from `session_index.jsonl` under
+`ai-title`, then the live-session `name`. Claude data is read from `~/.claude`
+plus every distinct `@pane_claude_config_dir` recorded on a pane, so sessions
+run with a custom `CLAUDE_CONFIG_DIR` are covered. Only transcripts for IDs
+present in `<config>/sessions/*.json` are read, with appended records read
+incrementally on subsequent polls. Codex labels come from `session_index.jsonl` under
 `CODEX_HOME` (default `~/.codex`); the latest valid `thread_name` for each ID
 wins. Missing titles retain the agent-name fallback. Cursor and OpenCode
 title lookup is not implemented.

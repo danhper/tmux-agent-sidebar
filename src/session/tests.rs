@@ -24,10 +24,57 @@ impl Fixture {
 
     fn scan(&mut self) -> HashMap<String, String> {
         self.scanner.scan_paths(
-            &self.dir.path().join("claude"),
+            &[self.dir.path().join("claude")],
             &self.dir.path().join("codex"),
         )
     }
+}
+
+#[test]
+fn claude_homes_adds_unique_pane_config_dirs_after_default() {
+    let homes = claude_homes(
+        Path::new("/home/u"),
+        "\n/home/u/.claude.personal\n/home/u/.claude/\n/home/u/.claude.personal\n",
+    );
+    assert_eq!(
+        homes,
+        vec![
+            PathBuf::from("/home/u/.claude"),
+            PathBuf::from("/home/u/.claude.personal"),
+        ]
+    );
+}
+
+#[test]
+fn claude_titles_are_read_from_every_config_dir() {
+    let mut fixture = Fixture::new();
+    fixture.write(
+        "claude/sessions/1.json",
+        r#"{"sessionId":"default","name":"default live"}"#,
+    );
+    fixture.write(
+        "personal/sessions/2.json",
+        r#"{"sessionId":"personal","name":"personal live"}"#,
+    );
+    fixture.write(
+        "personal/projects/p/personal.jsonl",
+        "{\"type\":\"ai-title\",\"sessionId\":\"personal\",\"aiTitle\":\"Personal title\"}\n",
+    );
+    let homes = [
+        fixture.dir.path().join("claude"),
+        fixture.dir.path().join("personal"),
+    ];
+    let names = fixture
+        .scanner
+        .scan_paths(&homes, &fixture.dir.path().join("codex"));
+    assert_eq!(
+        names.get("default").map(String::as_str),
+        Some("default live")
+    );
+    assert_eq!(
+        names.get("personal").map(String::as_str),
+        Some("Personal title")
+    );
 }
 
 #[test]

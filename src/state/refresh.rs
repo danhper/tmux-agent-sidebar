@@ -81,6 +81,7 @@ impl AppState {
             tmux::PANE_STARTED_AT,
             tmux::PANE_WAIT_REASON,
             tmux::PANE_SESSION_ID,
+            tmux::PANE_CLAUDE_CONFIG_DIR,
             tmux::PANE_BG_CMD,
         ] {
             tmux::unset_pane_option(pane_id, key);

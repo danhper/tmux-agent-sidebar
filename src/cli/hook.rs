@@ -49,6 +49,10 @@ pub(crate) fn cmd_hook(args: &[String]) -> i32 {
         }
         0
     } else {
+        if agent_name == CLAUDE_AGENT {
+            let config_dir = std::env::var(CLAUDE_CONFIG_DIR_ENV).ok();
+            sync_claude_config_dir(&pane, &event, config_dir.as_deref());
+        }
         handle_event(&pane, agent_name, event)
     }
 }
@@ -333,6 +337,31 @@ fn is_replayed_cursor_payload(agent_name: &str, input: &serde_json::Value) -> bo
 /// (`claude rc`); hooks inherit it from the spawned session.
 const CLAUDE_ENVIRONMENT_KIND_ENV: &str = "CLAUDE_CODE_ENVIRONMENT_KIND";
 
+/// Custom Claude Code config directory; hooks inherit it from the session.
+const CLAUDE_CONFIG_DIR_ENV: &str = "CLAUDE_CONFIG_DIR";
+
+/// Record the pane's Claude config directory so the title scanner can find
+/// sessions and transcripts outside `~/.claude`. Only events that carry
+/// session metadata write it, so per-tool hooks spawn no extra tmux call.
+fn sync_claude_config_dir(pane: &str, event: &AgentEvent, config_dir: Option<&str>) {
+    if !matches!(
+        event,
+        AgentEvent::SessionStart { .. }
+            | AgentEvent::UserPromptSubmit { .. }
+            | AgentEvent::Notification { .. }
+            | AgentEvent::Stop { .. }
+            | AgentEvent::StopFailure { .. }
+            | AgentEvent::PermissionDenied { .. }
+            | AgentEvent::CwdChanged { .. }
+    ) {
+        return;
+    }
+    match config_dir.filter(|dir| !dir.is_empty()) {
+        Some(dir) => crate::tmux::set_pane_option(pane, crate::tmux::PANE_CLAUDE_CONFIG_DIR, dir),
+        None => crate::tmux::unset_pane_option(pane, crate::tmux::PANE_CLAUDE_CONFIG_DIR),
+    }
+}
+
 /// Sessions launched through `claude rc` are controlled remotely, so their
 /// launcher pane cannot be used as an interactive session. Ignore all bridge
 /// hooks, including prompts and stops, so active remote work stays hidden.
@@ -348,6 +377,38 @@ fn is_remote_control_event(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn claude_config_dir_is_recorded_on_metadata_events() {
+        let _guard = crate::tmux::test_mock::install();
+        let pane = "%CFG";
+        let adapter = resolve_adapter("claude").unwrap();
+        let start = adapter
+            .parse("session-start", &json!({"session_id":"s","cwd":"/tmp"}))
+            .unwrap();
+        sync_claude_config_dir(pane, &start, Some("/home/u/.claude.personal"));
+        assert_eq!(
+            crate::tmux::test_mock::get(pane, crate::tmux::PANE_CLAUDE_CONFIG_DIR).as_deref(),
+            Some("/home/u/.claude.personal")
+        );
+
+        // Per-tool events leave the recorded directory untouched.
+        let activity = adapter
+            .parse("activity-log", &json!({"tool_name":"Bash"}))
+            .unwrap();
+        sync_claude_config_dir(pane, &activity, None);
+        assert!(crate::tmux::test_mock::contains(
+            pane,
+            crate::tmux::PANE_CLAUDE_CONFIG_DIR
+        ));
+
+        // A session on the default directory clears a stale value.
+        sync_claude_config_dir(pane, &start, Some(""));
+        assert!(!crate::tmux::test_mock::contains(
+            pane,
+            crate::tmux::PANE_CLAUDE_CONFIG_DIR
+        ));
+    }
 
     #[test]
     fn codex_stop_fanout_emits_only_one_hook_response() {

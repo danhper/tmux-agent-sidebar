@@ -28,13 +28,28 @@ impl SessionNameScanner {
             .filter(|p| !p.is_empty())
             .map(PathBuf::from)
             .unwrap_or_else(|| home.join(".codex"));
-        self.scan_paths(&home.join(".claude"), &codex_home)
+        let pane_dirs = crate::tmux::run_tmux(&[
+            "list-panes",
+            "-a",
+            "-F",
+            &format!("#{{{}}}", crate::tmux::PANE_CLAUDE_CONFIG_DIR),
+        ])
+        .unwrap_or_default();
+        let claude_homes = claude_homes(&home, &pane_dirs);
+        self.scan_paths(&claude_homes, &codex_home)
     }
 
-    fn scan_paths(&mut self, claude_home: &Path, codex_home: &Path) -> HashMap<String, String> {
+    fn scan_paths(
+        &mut self,
+        claude_homes: &[PathBuf],
+        codex_home: &Path,
+    ) -> HashMap<String, String> {
         let mut names = HashMap::new();
         let mut live_sessions = HashSet::new();
-        for path in entries(&claude_home.join("sessions")) {
+        let session_files = claude_homes
+            .iter()
+            .flat_map(|home| entries(&home.join("sessions")));
+        for path in session_files {
             if path.extension().and_then(|e| e.to_str()) != Some("json") {
                 continue;
             }
@@ -51,7 +66,10 @@ impl SessionNameScanner {
         }
 
         let mut seen = HashSet::new();
-        for project in entries(&claude_home.join("projects")) {
+        let projects = claude_homes
+            .iter()
+            .flat_map(|home| entries(&home.join("projects")));
+        for project in projects {
             for path in entries(&project) {
                 if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
                     continue;
@@ -140,6 +158,19 @@ impl TranscriptTitles {
             }
         }
     }
+}
+
+/// The default `~/.claude` plus every custom `CLAUDE_CONFIG_DIR` that Claude
+/// hooks recorded on a pane (one per line of `pane_dirs`), deduplicated.
+fn claude_homes(home: &Path, pane_dirs: &str) -> Vec<PathBuf> {
+    let mut homes = vec![home.join(".claude")];
+    for dir in pane_dirs.lines().map(str::trim).filter(|d| !d.is_empty()) {
+        let dir = PathBuf::from(dir);
+        if !homes.contains(&dir) {
+            homes.push(dir);
+        }
+    }
+    homes
 }
 
 fn entries(dir: &Path) -> Vec<PathBuf> {

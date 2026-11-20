@@ -21,6 +21,10 @@ pub const PANE_ATTENTION: &str = "@pane_attention";
 /// Hook-reported working directory, preferred over tmux's
 /// `pane_current_path` for repo grouping.
 pub const PANE_CWD: &str = "@pane_cwd";
+/// Claude Code config directory (`CLAUDE_CONFIG_DIR`) the pane's agent runs
+/// with. Unset means the default `~/.claude`. Lets the title scanner find
+/// sessions and transcripts stored under custom config directories.
+pub const PANE_CLAUDE_CONFIG_DIR: &str = "@pane_claude_config_dir";
 /// Latest backgrounded Bash command (sanitized). Presence is the
 /// authoritative "live shell" signal: Stop routes to `background`
 /// while this is set, and the sidebar surfaces the command text.
