@@ -33,7 +33,7 @@ Pane options written to tmux:
 
 | Tmux Option | Update Trigger | Description |
 |-------------|----------------|-------------|
-| `@pane_agent` | SessionStart | Agent type ("claude" / "codex" / "opencode" / "cursor") |
+| `@pane_agent` | SessionStart | Agent type ("claude" / "codex" / "opencode" / "cursor" / "agy") |
 | `@pane_status` | Every event | Status ("running" / "background" / "waiting" / "idle" / "error") |
 | `@pane_cwd` | SessionStart, CwdChanged | Working directory |
 | `@pane_permission_mode` | SessionStart, hook event | Permission mode |
@@ -120,7 +120,7 @@ wins. OpenCode titles come from the `session` table of its SQLite database
 opened read-only with a short busy timeout; a missing, locked, or unreadable
 database simply yields no titles. OpenCode's `New session - <timestamp>` and
 `Child session - <timestamp>` placeholders are ignored until a real title is
-generated. Missing titles retain the agent-name fallback. Cursor title lookup
+generated. Missing titles retain the agent-name fallback. Cursor and agy title lookup
 is not implemented.
 
 Codex daemon metadata is polled off-thread every two seconds through the existing
@@ -223,7 +223,7 @@ enum StatusFilter { All, Running, Background, Waiting, Idle, Error }
 enum RepoFilter { All, Repo(String) }
 enum BottomTab { Activity, GitStatus }
 enum PaneStatus { Running, Background, Waiting, Idle, Error, Unknown }
-enum AgentType { Claude, Codex, OpenCode, Cursor, Unknown }
+enum AgentType { Claude, Codex, OpenCode, Cursor, Agy, Unknown }
 enum PermissionMode { Default, Plan, AcceptEdits, Auto, DontAsk, BypassPermissions, Defer }
 
 /// At-most-one popup state. The enum encodes both which popup is open

@@ -1,6 +1,6 @@
 use crate::adapter::cursor::is_cursor_payload;
 use crate::event::{AgentEvent, resolve_adapter};
-use crate::tmux::{CLAUDE_AGENT, CODEX_AGENT, CURSOR_AGENT};
+use crate::tmux::{AGY_AGENT, CLAUDE_AGENT, CODEX_AGENT, CURSOR_AGENT};
 
 use super::{read_stdin_json, tmux_pane};
 
@@ -15,6 +15,17 @@ use notifications::notification_settings;
 // ─── hook subcommand ────────────────────────────────────────────────────────
 
 pub(crate) fn cmd_hook(args: &[String]) -> i32 {
+    let code = dispatch_hook(args);
+    if args.first().map(String::as_str) == Some(AGY_AGENT) {
+        // agy requires every hook to answer with a JSON object on stdout
+        // (an empty one means "no decision"); anything else is logged as
+        // a hook failure. No agy handler prints its own response.
+        println!("{{}}");
+    }
+    code
+}
+
+fn dispatch_hook(args: &[String]) -> i32 {
     let agent_name = args.first().map(|s| s.as_str()).unwrap_or("");
     let event_name = args.get(1).map(|s| s.as_str()).unwrap_or("");
 

@@ -1,11 +1,12 @@
 //! `setup` subcommand — prints required hooks and ready-to-paste config
-//! snippets for Claude Code, Codex, and Cursor as JSON on stdout. Pure
+//! snippets for Claude Code, Codex, Cursor, and agy as JSON on stdout. Pure
 //! generator: reads only the adapter `HOOK_REGISTRATIONS` tables, never the
 //! user's config files.
 
 use std::path::PathBuf;
 
 use crate::adapter::HookRegistration;
+use crate::adapter::agy::AgyAdapter;
 use crate::adapter::claude::ClaudeAdapter;
 use crate::adapter::codex::CodexAdapter;
 use crate::adapter::cursor::CursorAdapter;
@@ -16,6 +17,8 @@ const _CLAUDE_TABLE_REACHABLE: &[HookRegistration] = ClaudeAdapter::HOOK_REGISTR
 const _CODEX_TABLE_REACHABLE: &[HookRegistration] = CodexAdapter::HOOK_REGISTRATIONS;
 #[allow(dead_code)]
 const _CURSOR_TABLE_REACHABLE: &[HookRegistration] = CursorAdapter::HOOK_REGISTRATIONS;
+#[allow(dead_code)]
+const _AGY_TABLE_REACHABLE: &[HookRegistration] = AgyAdapter::HOOK_REGISTRATIONS;
 
 /// POSIX-quote a string for safe use as a single shell argument.
 ///
@@ -63,7 +66,9 @@ fn format_hook_command(hook_script: &str, agent: &str, event: &str) -> String {
 /// Claude and Codex share the `settings.json` shape
 /// (`{ "hooks": { Trigger: [ { matcher, hooks: [ { type, command } ] } ] } }`);
 /// Cursor uses its own `hooks.json` shape
-/// (`{ "version": 1, "hooks": { trigger: [ { command } ] } }`).
+/// (`{ "version": 1, "hooks": { trigger: [ { command } ] } }`);
+/// agy groups handlers under a hook name
+/// (`{ "tmux-agent-sidebar": { Trigger: [...] } }`).
 ///
 /// Reads **only** from the adapter's `HOOK_REGISTRATIONS` table and
 /// `AgentEventKind::external_name()` — no hook identity is duplicated here.
@@ -82,6 +87,11 @@ pub(crate) fn build_agent_snippet(agent: &str, hook_script: &str) -> Option<serd
         "cursor" => Some(build_cursor_snippet(
             agent,
             CursorAdapter::HOOK_REGISTRATIONS,
+            hook_script,
+        )),
+        "agy" => Some(build_agy_snippet(
+            agent,
+            AgyAdapter::HOOK_REGISTRATIONS,
             hook_script,
         )),
         _ => None,
@@ -151,6 +161,45 @@ fn build_cursor_snippet(
     })
 }
 
+/// Timeout (seconds) for agy hook handlers. agy runs hooks synchronously
+/// and blocks the agent loop on them; the sidebar's handlers return in
+/// milliseconds, so a short ceiling keeps a wedged tmux from stalling it.
+const AGY_HOOK_TIMEOUT_SECS: u64 = 10;
+
+/// agy `~/.gemini/config/hooks.json` shape: top-level keys are hook
+/// *names*, each holding per-trigger handler lists. Lifecycle triggers
+/// take a flat list of handlers; tool triggers wrap handlers in a
+/// `{ matcher, hooks }` group.
+fn build_agy_snippet(
+    agent: &str,
+    table: &[HookRegistration],
+    hook_script: &str,
+) -> serde_json::Value {
+    let mut triggers = serde_json::Map::new();
+    for reg in table {
+        let handler = serde_json::json!({
+            "type": "command",
+            "command": format_hook_command(hook_script, agent, reg.kind.external_name()),
+            "timeout": AGY_HOOK_TIMEOUT_SECS,
+        });
+        let entry = if AgyAdapter::is_flat_trigger(reg.trigger) {
+            handler
+        } else {
+            serde_json::json!({
+                "matcher": reg.matcher.unwrap_or("*"),
+                "hooks": [handler],
+            })
+        };
+        triggers
+            .entry(reg.trigger.to_string())
+            .or_insert_with(|| serde_json::Value::Array(Vec::new()))
+            .as_array_mut()
+            .expect("trigger entry must be an array")
+            .push(entry);
+    }
+    serde_json::json!({ AgyAdapter::HOOK_NAME: serde_json::Value::Object(triggers) })
+}
+
 #[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct HookSpec {
@@ -218,6 +267,76 @@ fn collect_hook_specs(config: &serde_json::Value) -> Vec<HookSpec> {
     specs
 }
 
+/// Collect command hooks from an agy `hooks.json`. Every named hook group
+/// is scanned (the user may have merged the sidebar's handlers into a
+/// group of their own); groups with `"enabled": false` are skipped. The
+/// "match everything" matchers `""` and `"*"` are treated as equal.
+fn collect_agy_hook_specs(config: &serde_json::Value) -> Vec<HookSpec> {
+    let Some(groups) = config.as_object() else {
+        return Vec::new();
+    };
+    let is_command = |handler: &serde_json::Value| {
+        handler
+            .get("type")
+            .and_then(serde_json::Value::as_str)
+            .is_none_or(|t| t == "command")
+    };
+    let command_of = |handler: &serde_json::Value| {
+        handler
+            .get("command")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+    };
+
+    let mut specs = Vec::new();
+    for group in groups.values() {
+        let Some(group) = group.as_object() else {
+            continue;
+        };
+        if group.get("enabled") == Some(&serde_json::Value::Bool(false)) {
+            continue;
+        }
+        for (trigger, entries) in group {
+            let Some(entries) = entries.as_array() else {
+                continue;
+            };
+            for entry in entries {
+                if let Some(handlers) = entry.get("hooks").and_then(serde_json::Value::as_array) {
+                    let matcher = match normalize_matcher(entry.get("matcher")).as_str() {
+                        "" => "*".to_string(),
+                        m => m.to_string(),
+                    };
+                    for handler in handlers.iter().filter(|h| is_command(h)) {
+                        if let Some(command) = command_of(handler) {
+                            specs.push(HookSpec {
+                                trigger: trigger.clone(),
+                                matcher: matcher.clone(),
+                                command,
+                            });
+                        }
+                    }
+                } else if is_command(entry)
+                    && let Some(command) = command_of(entry)
+                {
+                    specs.push(HookSpec {
+                        trigger: trigger.clone(),
+                        matcher: String::new(),
+                        command,
+                    });
+                }
+            }
+        }
+    }
+    specs
+}
+
+fn collect_specs_for_agent(agent: &str, config: &serde_json::Value) -> Vec<HookSpec> {
+    match agent {
+        "agy" => collect_agy_hook_specs(config),
+        _ => collect_hook_specs(config),
+    }
+}
+
 /// Return the trigger names that are required by `agent` but missing from
 /// `current_config`.
 ///
@@ -238,11 +357,12 @@ pub(crate) fn missing_hooks(
         return Vec::new();
     };
 
-    let expected = collect_hook_specs(&expected);
-    let actual: std::collections::HashSet<HookSpec> = collect_hook_specs(current_config)
-        .into_iter()
-        .map(normalize_hook_spec)
-        .collect();
+    let expected = collect_specs_for_agent(agent, &expected);
+    let actual: std::collections::HashSet<HookSpec> =
+        collect_specs_for_agent(agent, current_config)
+            .into_iter()
+            .map(normalize_hook_spec)
+            .collect();
 
     let mut missing = Vec::new();
     let mut seen_triggers = std::collections::BTreeSet::new();
@@ -369,6 +489,13 @@ pub(crate) fn build_setup_output(hook_script: &str) -> serde_json::Value {
         hook_script,
     );
 
+    let agy = build_agent_entry(
+        "agy",
+        "~/.gemini/config/hooks.json",
+        AgyAdapter::HOOK_REGISTRATIONS,
+        hook_script,
+    );
+
     serde_json::json!({
         "version": crate::VERSION,
         "hook_script": hook_script,
@@ -376,6 +503,7 @@ pub(crate) fn build_setup_output(hook_script: &str) -> serde_json::Value {
             "claude": claude,
             "codex": codex,
             "cursor": cursor,
+            "agy": agy,
         },
     })
 }
@@ -488,6 +616,7 @@ pub(crate) fn config_path_for_agent(agent: &str) -> Option<PathBuf> {
         "claude" => Some(home.join(".claude/settings.json")),
         "codex" => Some(home.join(".codex/hooks.json")),
         "cursor" => Some(home.join(".cursor/hooks.json")),
+        "agy" => Some(home.join(".gemini/config/hooks.json")),
         _ => None,
     }
 }
@@ -518,14 +647,14 @@ fn run_setup(args: &[String], hook_script: &str) -> (i32, Option<serde_json::Val
             Some(snippet) => (0, Some(snippet)),
             None => {
                 eprintln!(
-                    "error: unknown agent '{}' (expected 'claude', 'codex', or 'cursor')",
+                    "error: unknown agent '{}' (expected 'claude', 'codex', 'cursor', or 'agy')",
                     args[0]
                 );
                 (2, None)
             }
         },
         _ => {
-            eprintln!("usage: tmux-agent-sidebar setup [claude|codex|cursor]");
+            eprintln!("usage: tmux-agent-sidebar setup [claude|codex|cursor|agy]");
             (2, None)
         }
     }

@@ -32,6 +32,7 @@ fn test_all_color_theme_defaults() {
     assert_eq!(theme.agent_codex, Color::Indexed(141));
     assert_eq!(theme.agent_opencode, Color::Indexed(117));
     assert_eq!(theme.agent_cursor, Color::Indexed(250));
+    assert_eq!(theme.agent_agy, Color::Indexed(79));
     assert_eq!(theme.pet_body, Color::Indexed(208));
     assert_eq!(theme.pet_eye, Color::Indexed(114));
 
@@ -117,6 +118,7 @@ fn test_agent_color_all_variants() {
     assert_eq!(theme.agent_color(&AgentType::Codex), Color::Indexed(141));
     assert_eq!(theme.agent_color(&AgentType::OpenCode), Color::Indexed(117));
     assert_eq!(theme.agent_color(&AgentType::Cursor), Color::Indexed(250));
+    assert_eq!(theme.agent_color(&AgentType::Agy), Color::Indexed(79));
     assert_eq!(theme.agent_color(&AgentType::Unknown), theme.status_unknown);
 }
 

@@ -7,7 +7,7 @@ pub const AGENT_OPTION: &str = "@agent-sidebar-default-agent";
 pub const BRANCH_PREFIX_OPTION: &str = "@agent-sidebar-branch-prefix";
 pub const WORKTREE_DIR_OPTION: &str = "@agent-sidebar-worktree-dir";
 
-pub const AGENTS: &[&str] = &["claude", "codex", "opencode", "cursor"];
+pub const AGENTS: &[&str] = &["claude", "codex", "opencode", "cursor", "agy"];
 pub const CLAUDE_MODES: &[&str] = &[
     "default",
     "plan",
@@ -18,12 +18,20 @@ pub const CLAUDE_MODES: &[&str] = &[
 pub const CODEX_MODES: &[&str] = &["default", "auto", "bypassPermissions"];
 pub const OPENCODE_MODES: &[&str] = &["default"];
 pub const CURSOR_MODES: &[&str] = &["default", "plan", "auto", "bypassPermissions"];
+pub const AGY_MODES: &[&str] = &[
+    "default",
+    "plan",
+    "acceptEdits",
+    "auto",
+    "bypassPermissions",
+];
 
 pub fn modes_for(agent: &str) -> &'static [&'static str] {
     match agent {
         "codex" => CODEX_MODES,
         "opencode" => OPENCODE_MODES,
         "cursor" => CURSOR_MODES,
+        "agy" => AGY_MODES,
         _ => CLAUDE_MODES,
     }
 }
@@ -51,6 +59,11 @@ pub fn agent_command(agent: &str, mode: &str) -> String {
         ("cursor", "auto") => "cursor-agent --auto-review".into(),
         ("cursor", "bypassPermissions") => "cursor-agent --force".into(),
         ("cursor", _) => "cursor-agent".into(),
+        ("agy", "plan") => "agy --mode plan".into(),
+        ("agy", "acceptEdits") => "agy --mode accept-edits".into(),
+        ("agy", "auto") => "agy --mode auto".into(),
+        ("agy", "bypassPermissions") => "agy --dangerously-skip-permissions".into(),
+        ("agy", _) => "agy".into(),
         (a, _) => a.to_string(),
     }
 }
@@ -143,6 +156,23 @@ mod tests {
         );
         // Unknown / stale modes fall back to the bare binary, like Claude.
         assert_eq!(agent_command("cursor", "acceptEdits"), "cursor-agent");
+    }
+
+    #[test]
+    fn agent_command_agy_maps_modes_to_flags() {
+        assert_eq!(modes_for("agy"), AGY_MODES);
+        assert_eq!(agent_command("agy", "default"), "agy");
+        assert_eq!(agent_command("agy", "plan"), "agy --mode plan");
+        assert_eq!(
+            agent_command("agy", "acceptEdits"),
+            "agy --mode accept-edits"
+        );
+        assert_eq!(agent_command("agy", "auto"), "agy --mode auto");
+        assert_eq!(
+            agent_command("agy", "bypassPermissions"),
+            "agy --dangerously-skip-permissions"
+        );
+        assert_eq!(agent_command("agy", "dontAsk"), "agy");
     }
 
     #[test]

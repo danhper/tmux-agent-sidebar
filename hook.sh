@@ -45,6 +45,8 @@ elif [ -x "$TPM_DIR/target/release/tmux-agent-sidebar" ]; then
 elif command -v tmux-agent-sidebar &>/dev/null; then
   BIN="tmux-agent-sidebar"
 else
+  # agy requires a JSON object on stdout from every hook.
+  [ "$1" = agy ] && echo '{}'
   exit 0
 fi
 exec "$BIN" hook "$@"

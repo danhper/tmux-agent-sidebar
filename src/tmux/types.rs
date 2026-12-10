@@ -2,6 +2,8 @@ pub const CLAUDE_AGENT: &str = "claude";
 pub const CODEX_AGENT: &str = "codex";
 pub const OPENCODE_AGENT: &str = "opencode";
 pub const CURSOR_AGENT: &str = "cursor";
+/// Antigravity CLI. The sidebar label matches the `agy` executable name.
+pub const AGY_AGENT: &str = "agy";
 
 /// Executable names under which the Cursor CLI shows up in a process
 /// tree. The official installer ships the binary as `cursor-agent`
@@ -101,6 +103,7 @@ pub enum AgentType {
     Codex,
     OpenCode,
     Cursor,
+    Agy,
     #[allow(dead_code)]
     Unknown,
 }
@@ -129,6 +132,7 @@ impl AgentType {
             CODEX_AGENT => Some(Self::Codex),
             OPENCODE_AGENT => Some(Self::OpenCode),
             CURSOR_AGENT => Some(Self::Cursor),
+            AGY_AGENT => Some(Self::Agy),
             _ => None,
         }
     }
@@ -139,6 +143,7 @@ impl AgentType {
             Self::Codex => CODEX_AGENT,
             Self::OpenCode => OPENCODE_AGENT,
             Self::Cursor => CURSOR_AGENT,
+            Self::Agy => AGY_AGENT,
             Self::Unknown => "unknown",
         }
     }
@@ -157,6 +162,7 @@ impl AgentType {
             Self::Codex => &[CODEX_AGENT],
             Self::OpenCode => &[OPENCODE_AGENT],
             Self::Cursor => CURSOR_PROCESS_NAMES,
+            Self::Agy => &[AGY_AGENT],
             Self::Unknown => &[],
         }
     }
@@ -166,15 +172,18 @@ impl AgentType {
     /// state once the pane has fallen back to a shell. Claude's
     /// `SessionEnd` owns cleanup and is excluded; Cursor does fire
     /// `sessionEnd`, but only on a clean exit, so it stays in the sweep
-    /// as a safety net.
+    /// as a safety net. agy has no session-end hook at all.
     pub fn swept_on_shell_fallback(&self) -> bool {
-        matches!(self, Self::Codex | Self::OpenCode | Self::Cursor)
+        matches!(
+            self,
+            Self::Codex | Self::OpenCode | Self::Cursor | Self::Agy
+        )
     }
 
     /// Agents that expose no permission mode in their hook payloads, so
     /// the sidebar infers the badge from the running process arguments.
     pub fn infers_permission_mode_from_process(&self) -> bool {
-        matches!(self, Self::Codex | Self::Cursor)
+        matches!(self, Self::Codex | Self::Cursor | Self::Agy)
     }
 }
 
@@ -243,6 +252,8 @@ mod tests {
         assert_eq!(AgentType::from_label("opencode"), Some(AgentType::OpenCode));
         assert_eq!(AgentType::from_label("cursor"), Some(AgentType::Cursor));
         assert_eq!(AgentType::from_label("cursor-agent"), None);
+        assert_eq!(AgentType::from_label("agy"), Some(AgentType::Agy));
+        assert_eq!(AgentType::from_label("antigravity"), None);
         assert_eq!(AgentType::from_label("unknown"), None);
         assert_eq!(AgentType::from_label(""), None);
     }
@@ -253,6 +264,7 @@ mod tests {
         assert_eq!(AgentType::Codex.label(), "codex");
         assert_eq!(AgentType::OpenCode.label(), "opencode");
         assert_eq!(AgentType::Cursor.label(), "cursor");
+        assert_eq!(AgentType::Agy.label(), "agy");
         assert_eq!(AgentType::Unknown.label(), "unknown");
     }
 
@@ -262,6 +274,7 @@ mod tests {
         assert_eq!(AgentType::Codex.as_str(), CODEX_AGENT);
         assert_eq!(AgentType::OpenCode.as_str(), OPENCODE_AGENT);
         assert_eq!(AgentType::Cursor.as_str(), CURSOR_AGENT);
+        assert_eq!(AgentType::Agy.as_str(), AGY_AGENT);
     }
 
     #[test]
@@ -273,6 +286,7 @@ mod tests {
             AgentType::Cursor.process_names(),
             &["cursor-agent", "agent"]
         );
+        assert_eq!(AgentType::Agy.process_names(), &["agy"]);
         assert!(AgentType::Unknown.process_names().is_empty());
     }
 
@@ -282,11 +296,13 @@ mod tests {
         assert!(AgentType::Codex.swept_on_shell_fallback());
         assert!(AgentType::OpenCode.swept_on_shell_fallback());
         assert!(AgentType::Cursor.swept_on_shell_fallback());
+        assert!(AgentType::Agy.swept_on_shell_fallback());
 
         assert!(!AgentType::Claude.infers_permission_mode_from_process());
         assert!(AgentType::Codex.infers_permission_mode_from_process());
         assert!(!AgentType::OpenCode.infers_permission_mode_from_process());
         assert!(AgentType::Cursor.infers_permission_mode_from_process());
+        assert!(AgentType::Agy.infers_permission_mode_from_process());
     }
 
     #[test]

@@ -2,7 +2,7 @@ use serde_json::Value;
 
 use super::AgentEvent;
 use crate::adapter;
-use crate::tmux::{CLAUDE_AGENT, CODEX_AGENT, CURSOR_AGENT, OPENCODE_AGENT};
+use crate::tmux::{AGY_AGENT, CLAUDE_AGENT, CODEX_AGENT, CURSOR_AGENT, OPENCODE_AGENT};
 
 /// Adapter that converts external agent events into internal `AgentEvent`.
 pub trait EventAdapter {
@@ -15,6 +15,7 @@ pub fn resolve_adapter(agent_name: &str) -> Option<Box<dyn EventAdapter>> {
         CODEX_AGENT => Some(Box::new(adapter::codex::CodexAdapter)),
         OPENCODE_AGENT => Some(Box::new(adapter::opencode::OpenCodeAdapter)),
         CURSOR_AGENT => Some(Box::new(adapter::cursor::CursorAdapter)),
+        AGY_AGENT => Some(Box::new(adapter::agy::AgyAdapter)),
         _ => None,
     }
 }
@@ -53,6 +54,11 @@ mod tests {
     fn resolve_cursor() {
         let adapter = resolve_adapter("cursor");
         assert!(adapter.is_some());
+    }
+
+    #[test]
+    fn resolve_agy() {
+        assert!(resolve_adapter("agy").is_some());
     }
 
     #[test]

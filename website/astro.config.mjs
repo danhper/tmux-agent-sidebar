@@ -7,7 +7,7 @@ const SITE = 'https://hiroppy.github.io';
 const BASE = '/tmux-agent-sidebar';
 const OG_IMAGE = `${SITE}${BASE}/og-image.png`;
 const DESCRIPTION =
-  'tmux-agent-sidebar — one tmux sidebar that tracks every Claude Code, Codex, OpenCode, and Cursor pane across every session and window. See status, prompts, Git state, activity, and worktrees without switching windows.';
+  'tmux-agent-sidebar — one tmux sidebar that tracks every Claude Code, Codex, OpenCode, Cursor, and agy pane across every session and window. See status, prompts, Git state, activity, and worktrees without switching windows.';
 
 export default defineConfig({
   site: SITE,
@@ -101,6 +101,7 @@ export default defineConfig({
             { slug: 'getting-started/codex' },
             { slug: 'getting-started/opencode' },
             { slug: 'getting-started/cursor' },
+            { slug: 'getting-started/agy' },
           ],
         },
         {
@@ -122,6 +123,7 @@ export default defineConfig({
             { slug: 'agents/codex' },
             { slug: 'agents/opencode' },
             { slug: 'agents/cursor' },
+            { slug: 'agents/agy' },
           ],
         },
         {

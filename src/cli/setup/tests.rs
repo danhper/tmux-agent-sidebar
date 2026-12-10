@@ -536,7 +536,7 @@ fn full_output_has_expected_top_level_keys() {
     let agents = v.get("agents").and_then(Value::as_object).unwrap();
     let mut keys: Vec<&str> = agents.keys().map(String::as_str).collect();
     keys.sort();
-    assert_eq!(keys, vec!["claude", "codex", "cursor"]);
+    assert_eq!(keys, vec!["agy", "claude", "codex", "cursor"]);
 }
 
 #[test]
@@ -558,6 +558,10 @@ fn full_output_normalized_hooks_count_matches_table() {
         ("claude", ClaudeAdapter::HOOK_REGISTRATIONS.len()),
         ("codex", CodexAdapter::HOOK_REGISTRATIONS.len()),
         ("cursor", CursorAdapter::HOOK_REGISTRATIONS.len()),
+        (
+            "agy",
+            crate::adapter::agy::AgyAdapter::HOOK_REGISTRATIONS.len(),
+        ),
     ] {
         let hooks = full
             .pointer(&format!("/agents/{}/hooks", agent))
@@ -606,6 +610,11 @@ fn full_output_config_paths() {
         full.pointer("/agents/cursor/config_path")
             .and_then(Value::as_str),
         Some("~/.cursor/hooks.json")
+    );
+    assert_eq!(
+        full.pointer("/agents/agy/config_path")
+            .and_then(Value::as_str),
+        Some("~/.gemini/config/hooks.json")
     );
 }
 
@@ -682,6 +691,72 @@ fn full_output_snapshot() {
 
 const EXPECTED_FULL_OUTPUT: &str = r#"{
   "agents": {
+    "agy": {
+      "config_path": "~/.gemini/config/hooks.json",
+      "hooks": [
+        {
+          "command": "bash /fake/hook.sh agy session-start",
+          "event": "session-start",
+          "matcher": null,
+          "trigger": "SessionStart"
+        },
+        {
+          "command": "bash /fake/hook.sh agy user-prompt-submit",
+          "event": "user-prompt-submit",
+          "matcher": null,
+          "trigger": "PreInvocation"
+        },
+        {
+          "command": "bash /fake/hook.sh agy stop",
+          "event": "stop",
+          "matcher": null,
+          "trigger": "Stop"
+        },
+        {
+          "command": "bash /fake/hook.sh agy activity-log",
+          "event": "activity-log",
+          "matcher": "*",
+          "trigger": "PostToolUse"
+        }
+      ],
+      "snippet": {
+        "tmux-agent-sidebar": {
+          "PostToolUse": [
+            {
+              "hooks": [
+                {
+                  "command": "bash /fake/hook.sh agy activity-log",
+                  "timeout": 10,
+                  "type": "command"
+                }
+              ],
+              "matcher": "*"
+            }
+          ],
+          "PreInvocation": [
+            {
+              "command": "bash /fake/hook.sh agy user-prompt-submit",
+              "timeout": 10,
+              "type": "command"
+            }
+          ],
+          "SessionStart": [
+            {
+              "command": "bash /fake/hook.sh agy session-start",
+              "timeout": 10,
+              "type": "command"
+            }
+          ],
+          "Stop": [
+            {
+              "command": "bash /fake/hook.sh agy stop",
+              "timeout": 10,
+              "type": "command"
+            }
+          ]
+        }
+      }
+    },
     "claude": {
       "config_path": "~/.claude/settings.json",
       "hooks": [
@@ -1118,4 +1193,98 @@ fn full_output_normalized_command_matches_snippet_command() {
             );
         }
     }
+}
+
+#[test]
+fn snippet_agy_uses_named_hook_group_shape() {
+    let v = build_agent_snippet("agy", FAKE_HOOK).unwrap();
+    let group = v
+        .get("tmux-agent-sidebar")
+        .and_then(Value::as_object)
+        .expect("handlers grouped under the sidebar's hook name");
+    let mut triggers: Vec<&str> = group.keys().map(String::as_str).collect();
+    triggers.sort();
+    assert_eq!(
+        triggers,
+        vec!["PostToolUse", "PreInvocation", "SessionStart", "Stop"]
+    );
+    // Lifecycle triggers are flat handler lists.
+    assert_eq!(
+        v.pointer("/tmux-agent-sidebar/SessionStart/0"),
+        Some(&json!({
+            "type": "command",
+            "command": "bash /fake/hook.sh agy session-start",
+            "timeout": 10,
+        }))
+    );
+    assert_eq!(
+        v.pointer("/tmux-agent-sidebar/PreInvocation/0/command")
+            .and_then(Value::as_str),
+        Some("bash /fake/hook.sh agy user-prompt-submit")
+    );
+    // Tool triggers wrap handlers in a matcher group.
+    assert_eq!(
+        v.pointer("/tmux-agent-sidebar/PostToolUse/0"),
+        Some(&json!({
+            "matcher": "*",
+            "hooks": [{
+                "type": "command",
+                "command": "bash /fake/hook.sh agy activity-log",
+                "timeout": 10,
+            }],
+        }))
+    );
+}
+
+#[test]
+fn missing_hooks_understands_agy_hooks_json_shape() {
+    let config = build_agent_snippet("agy", FAKE_HOOK).unwrap();
+    assert!(missing_hooks("agy", &config, FAKE_HOOK).is_empty());
+
+    let mut all_missing = missing_hooks("agy", &Value::Null, FAKE_HOOK);
+    all_missing.sort();
+    assert_eq!(
+        all_missing,
+        vec!["PostToolUse", "PreInvocation", "SessionStart", "Stop"]
+    );
+
+    // Handlers merged into another named group alongside unrelated hooks,
+    // with an empty matcher instead of `*`, still count.
+    let merged = json!({
+        "orca-status": {
+            "Stop": [{"type": "command", "command": "other.sh"}],
+        },
+        "mine": {
+            "SessionStart": [{"command": "bash /fake/hook.sh agy session-start"}],
+            "PreInvocation": [{"command": "bash /fake/hook.sh agy user-prompt-submit"}],
+            "Stop": [{"command": "bash /fake/hook.sh agy stop"}],
+            "PostToolUse": [{
+                "matcher": "",
+                "hooks": [{"command": "bash /fake/hook.sh agy activity-log"}],
+            }],
+        },
+    });
+    assert!(missing_hooks("agy", &merged, FAKE_HOOK).is_empty());
+
+    // A disabled group does not count.
+    let mut disabled = config.clone();
+    disabled["tmux-agent-sidebar"]["enabled"] = json!(false);
+    assert_eq!(missing_hooks("agy", &disabled, FAKE_HOOK).len(), 4);
+
+    // Dropping one trigger reports just that trigger.
+    let mut config = config;
+    config["tmux-agent-sidebar"]
+        .as_object_mut()
+        .unwrap()
+        .remove("Stop");
+    assert_eq!(missing_hooks("agy", &config, FAKE_HOOK), vec!["Stop"]);
+}
+
+#[test]
+fn run_setup_agy_returns_only_snippet() {
+    let (code, json) = run_setup(&["agy".to_string()], FAKE_HOOK);
+    assert_eq!(code, 0);
+    let v = json.unwrap();
+    assert!(v.get("tmux-agent-sidebar").is_some());
+    assert!(v.get("agents").is_none());
 }

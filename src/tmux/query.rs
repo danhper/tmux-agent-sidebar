@@ -629,6 +629,30 @@ fn detect_cursor_permission_mode(args: &str) -> PermissionMode {
     PermissionMode::Default
 }
 
+/// Detect the agy (Antigravity CLI) permission mode from process args.
+/// agy hook payloads carry no mode, so the badge mirrors the launch flags:
+/// `--dangerously-skip-permissions` (`!`) and `--mode plan|auto|accept-edits`
+/// (also accepted as `--mode=<value>`). Token-based, like the Cursor parser.
+fn detect_agy_permission_mode(args: &str) -> PermissionMode {
+    let tokens: Vec<&str> = args.split_whitespace().collect();
+    if tokens.contains(&"--dangerously-skip-permissions") {
+        return PermissionMode::BypassPermissions;
+    }
+    let mode = tokens.iter().enumerate().find_map(|(i, t)| {
+        t.strip_prefix("--mode=").or_else(|| {
+            (*t == "--mode")
+                .then(|| tokens.get(i + 1).copied())
+                .flatten()
+        })
+    });
+    match mode {
+        Some("plan") => PermissionMode::Plan,
+        Some("auto") => PermissionMode::Auto,
+        Some("accept-edits") => PermissionMode::AcceptEdits,
+        _ => PermissionMode::Default,
+    }
+}
+
 fn process_snapshot_for_panes(all_panes_output: &str) -> Option<ProcessSnapshot> {
     if !pane_output_needs_process_snapshot(all_panes_output) {
         return None;
@@ -660,6 +684,7 @@ fn detect_process_permission_mode(agent: &AgentType, args: &str) -> PermissionMo
     match agent {
         AgentType::Codex => detect_codex_permission_mode(args),
         AgentType::Cursor => detect_cursor_permission_mode(args),
+        AgentType::Agy => detect_agy_permission_mode(args),
         _ => PermissionMode::Default,
     }
 }
@@ -915,6 +940,29 @@ mod tests {
         let snapshot = ProcessSnapshot::from_ps_output(ps_out);
         apply_process_permission_modes(&mut panes, &pids, &snapshot);
         assert_eq!(panes[0].permission_mode, PermissionMode::Plan);
+    }
+
+    #[test]
+    fn apply_process_permission_modes_reads_agy_flags_from_argv() {
+        let pids = vec![(0, 101)];
+        let cases = [
+            (
+                "agy --dangerously-skip-permissions",
+                PermissionMode::BypassPermissions,
+            ),
+            ("agy --mode plan", PermissionMode::Plan),
+            ("agy --mode=auto", PermissionMode::Auto),
+            ("agy --mode accept-edits", PermissionMode::AcceptEdits),
+            ("agy --model gemini --mode", PermissionMode::Default),
+            ("agy", PermissionMode::Default),
+        ];
+        for (cmd, expected) in cases {
+            let mut panes = vec![test_pane_for("%1", AgentType::Agy)];
+            let ps_out = format!("101 1 zsh zsh\n102 101 agy {cmd}\n");
+            let snapshot = ProcessSnapshot::from_ps_output(&ps_out);
+            apply_process_permission_modes(&mut panes, &pids, &snapshot);
+            assert_eq!(panes[0].permission_mode, expected, "{cmd}");
+        }
     }
 
     #[test]

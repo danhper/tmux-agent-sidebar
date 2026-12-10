@@ -1,4 +1,4 @@
-use crate::tmux::{CLAUDE_AGENT, CODEX_AGENT, CURSOR_AGENT};
+use crate::tmux::{AGY_AGENT, CLAUDE_AGENT, CODEX_AGENT, CURSOR_AGENT};
 
 /// Build the ready-to-paste LLM prompt for the given agent name.
 ///
@@ -17,6 +17,8 @@ use crate::tmux::{CLAUDE_AGENT, CODEX_AGENT, CURSOR_AGENT};
 ///   cannot be resolved.
 /// - **Cursor**: same `setup cursor` flow, targeting `~/.cursor/hooks.json`
 ///   (Cursor's own `{"version": 1, "hooks": {...}}` format).
+/// - **agy**: same `setup agy` flow, targeting `~/.gemini/config/hooks.json`
+///   (handlers grouped under a top-level hook name).
 ///
 /// Returns `None` for unknown agents.
 pub(crate) fn prompt_for_agent(agent: &str) -> Option<String> {
@@ -53,6 +55,17 @@ pub(crate) fn prompt_for_agent(agent: &str) -> Option<String> {
                  the file if it does not exist, and if hooks already exist, merge \
                  them without making destructive changes. Restart cursor-agent so \
                  the new hooks are picked up."
+            ))
+        }
+        AGY_AGENT => {
+            let exe_path =
+                crate::cli::setup::shell_quote(&std::env::current_exe().ok()?.to_string_lossy());
+            Some(format!(
+                "Run {exe_path} setup agy. It prints an agy hooks.json document whose \
+                 single top-level key, \"tmux-agent-sidebar\", groups the handlers by \
+                 event name. Add that key to ~/.gemini/config/hooks.json — create the \
+                 file if it does not exist, and keep every other hook group untouched. \
+                 Restart agy so the new hooks are picked up."
             ))
         }
         _ => None,
@@ -168,6 +181,20 @@ mod tests {
         assert!(cursor.contains("\"version\": 1"));
         assert!(cursor.contains("Restart cursor-agent"));
         assert!(!cursor.contains("codex"));
+    }
+
+    #[test]
+    fn prompt_for_agent_agy_targets_gemini_config_hooks_json() {
+        let exe = std::env::current_exe()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let quoted = crate::cli::setup::shell_quote(&exe);
+        let agy = prompt_for_agent("agy").unwrap();
+        assert!(agy.contains(&format!("Run {quoted} setup agy")), "{agy}");
+        assert!(agy.contains("~/.gemini/config/hooks.json"));
+        assert!(agy.contains("\"tmux-agent-sidebar\""));
+        assert!(agy.contains("Restart agy"));
     }
 
     #[test]

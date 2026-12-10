@@ -101,6 +101,7 @@ impl AppState {
     /// warnings. Cursor is only evaluated when its CLI is installed —
     /// its `~/.cursor/hooks.json` is shared with the Cursor IDE, so a
     /// user who never runs `cursor-agent` should not be nagged about it.
+    /// agy is likewise only evaluated when the `agy` CLI is installed.
     pub fn refresh_notices(&mut self) {
         self.notices.claude_plugin_notice = compute_claude_plugin_notice(
             &self.notices.claude_plugin_status,
@@ -134,6 +135,9 @@ impl AppState {
         ];
         if force_missing || cursor_cli_installed() {
             agents.push(crate::tmux::CURSOR_AGENT.to_string());
+        }
+        if force_missing || on_path(crate::tmux::AGY_AGENT) {
+            agents.push(crate::tmux::AGY_AGENT.to_string());
         }
         self.notices.missing_hook_groups = if force_missing || resolved_hook.detected {
             compute_missing_hook_groups(
@@ -266,15 +270,18 @@ pub(crate) fn debug_forced_display() -> bool {
 /// binary as plain `agent`, but that name is far too generic to treat as
 /// evidence that Cursor is installed.
 fn cursor_cli_installed() -> bool {
+    crate::tmux::CURSOR_PROCESS_NAMES
+        .iter()
+        .filter(|name| **name != "agent")
+        .any(|name| on_path(name))
+}
+
+/// Whether an executable named `name` exists in a `$PATH` directory.
+fn on_path(name: &str) -> bool {
     let Some(path) = std::env::var_os("PATH") else {
         return false;
     };
-    std::env::split_paths(&path).any(|dir| {
-        crate::tmux::CURSOR_PROCESS_NAMES
-            .iter()
-            .filter(|name| **name != "agent")
-            .any(|name| dir.join(name).is_file())
-    })
+    std::env::split_paths(&path).any(|dir| dir.join(name).is_file())
 }
 
 #[cfg(test)]

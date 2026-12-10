@@ -76,6 +76,7 @@ setup() {
     ln -sf /bin/sleep "$FAKE_BIN_DIR/codex"
     ln -sf /bin/sleep "$FAKE_BIN_DIR/opencode"
     ln -sf /bin/sleep "$FAKE_BIN_DIR/cursor-agent"
+    ln -sf /bin/sleep "$FAKE_BIN_DIR/agy"
     export FAKE_BIN_DIR
 }
 

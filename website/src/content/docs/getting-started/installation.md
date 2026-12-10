@@ -71,3 +71,4 @@ The sidebar receives status updates through agent hooks — continue with the ag
 - [Codex setup](/tmux-agent-sidebar/getting-started/codex/)
 - [OpenCode setup](/tmux-agent-sidebar/getting-started/opencode/)
 - [Cursor setup](/tmux-agent-sidebar/getting-started/cursor/)
+- [agy setup](/tmux-agent-sidebar/getting-started/agy/)
