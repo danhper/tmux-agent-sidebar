@@ -26,6 +26,7 @@ impl Fixture {
         self.scanner.scan_paths(
             &[self.dir.path().join("claude")],
             &self.dir.path().join("codex"),
+            &self.dir.path().join("opencode.db"),
         )
     }
 }
@@ -64,9 +65,11 @@ fn claude_titles_are_read_from_every_config_dir() {
         fixture.dir.path().join("claude"),
         fixture.dir.path().join("personal"),
     ];
-    let names = fixture
-        .scanner
-        .scan_paths(&homes, &fixture.dir.path().join("codex"));
+    let names = fixture.scanner.scan_paths(
+        &homes,
+        &fixture.dir.path().join("codex"),
+        &fixture.dir.path().join("opencode.db"),
+    );
     assert_eq!(
         names.get("default").map(String::as_str),
         Some("default live")
@@ -242,4 +245,56 @@ fn titles_are_trimmed_and_kept_on_one_terminal_row() {
         None
     );
     assert_eq!(text(&serde_json::json!({"title":42}), "title"), None);
+}
+
+fn opencode_db(f: &Fixture, rows: &[(&str, &str)]) {
+    let conn = rusqlite::Connection::open(f.dir.path().join("opencode.db")).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE `session` (`id` text PRIMARY KEY, `parent_id` text, \
+         `title` text NOT NULL, `time_archived` integer);",
+    )
+    .unwrap();
+    for (id, title) in rows {
+        conn.execute(
+            "INSERT INTO session (id, title) VALUES (?1, ?2)",
+            [id, title],
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn opencode_real_titles_found_and_placeholders_ignored() {
+    let mut f = Fixture::new();
+    opencode_db(
+        &f,
+        &[
+            ("ses_real", "  Fix\n the   parser "),
+            ("ses_new", "New session - 2026-06-23T12:54:09.092Z"),
+            ("ses_child", "Child session - 2026-06-23T12:54:09.092Z"),
+            ("ses_lookalike", "New session - ideas"),
+            ("ses_blank", "   "),
+        ],
+    );
+    let names = f.scan();
+    assert_eq!(
+        names.get("ses_real").map(String::as_str),
+        Some("Fix the parser")
+    );
+    assert_eq!(
+        names.get("ses_lookalike").map(String::as_str),
+        Some("New session - ideas")
+    );
+    assert!(!names.contains_key("ses_new"));
+    assert!(!names.contains_key("ses_child"));
+    assert!(!names.contains_key("ses_blank"));
+    assert!(!names.contains_key("ses_unknown"));
+}
+
+#[test]
+fn opencode_missing_or_invalid_db_yields_no_titles() {
+    let mut f = Fixture::new();
+    assert!(f.scan().is_empty());
+    f.write("opencode.db", "not a sqlite database");
+    assert!(f.scan().is_empty());
 }

@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde_json::Value;
 
@@ -36,13 +37,20 @@ impl SessionNameScanner {
         ])
         .unwrap_or_default();
         let claude_homes = claude_homes(&home, &pane_dirs);
-        self.scan_paths(&claude_homes, &codex_home)
+        let opencode_db = std::env::var_os("XDG_DATA_HOME")
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".local").join("share"))
+            .join("opencode")
+            .join("opencode.db");
+        self.scan_paths(&claude_homes, &codex_home, &opencode_db)
     }
 
     fn scan_paths(
         &mut self,
         claude_homes: &[PathBuf],
         codex_home: &Path,
+        opencode_db: &Path,
     ) -> HashMap<String, String> {
         let mut names = HashMap::new();
         let mut live_sessions = HashSet::new();
@@ -103,8 +111,58 @@ impl SessionNameScanner {
                 }
             }
         }
+        names.extend(opencode_titles(opencode_db));
         names
     }
+}
+
+/// Read persisted OpenCode session titles. The database is opened read-only
+/// with a short busy timeout; a missing, locked, or unexpected database yields
+/// no titles rather than an error.
+fn opencode_titles(db: &Path) -> HashMap<String, String> {
+    let mut titles = HashMap::new();
+    if !db.is_file() {
+        return titles;
+    }
+    let Ok(conn) = rusqlite::Connection::open_with_flags(
+        db,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    ) else {
+        return titles;
+    };
+    let _ = conn.busy_timeout(Duration::from_millis(250));
+    let Ok(mut stmt) = conn.prepare("SELECT id, title FROM session") else {
+        return titles;
+    };
+    let Ok(rows) = stmt.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    }) else {
+        return titles;
+    };
+    for (id, title) in rows.map_while(Result::ok) {
+        if let Some(title) = clean(&title)
+            && !is_opencode_placeholder(&title)
+        {
+            titles.insert(id, title);
+        }
+    }
+    titles
+}
+
+/// OpenCode names a session "New session - <ISO timestamp>" (or "Child
+/// session - <ISO timestamp>" for subagents) until it generates a real title.
+fn is_opencode_placeholder(title: &str) -> bool {
+    ["New session - ", "Child session - "]
+        .iter()
+        .filter_map(|prefix| title.strip_prefix(prefix))
+        .any(|rest| {
+            let b = rest.as_bytes();
+            b.len() >= 11
+                && b[..4].iter().all(u8::is_ascii_digit)
+                && b[4] == b'-'
+                && b[10] == b'T'
+                && rest.ends_with('Z')
+        })
 }
 
 impl TranscriptTitles {
@@ -184,7 +242,10 @@ fn read_json(path: &Path) -> Option<Value> {
 }
 
 fn text(value: &Value, key: &str) -> Option<String> {
-    let text = value.get(key)?.as_str()?;
+    clean(value.get(key)?.as_str()?)
+}
+
+fn clean(text: &str) -> Option<String> {
     // Titles may contain a whole prompt. Keep them on one terminal row and
     // remove control characters before the renderer truncates to its width.
     let cleaned = text
