@@ -21,7 +21,7 @@
 - **Desktop notifications** 
   — native alerts when an agent finishes, needs permission, or errors out
 
-OpenCode uses a small local plugin bridge instead of per-event hook config. The plugin lives at `.opencode/plugins/tmux-agent-sidebar.js` and can be symlinked as a single file into `~/.config/opencode/plugins/` so it coexists with any existing plugins.
+OpenCode uses a small local plugin bridge instead of per-event hook config. The plugin lives at `.opencode/plugins/tmux-agent-sidebar.js`; `setup opencode --install` symlinks it as a single file into `~/.config/opencode/plugins/` so it coexists with any existing plugins.
 
 ## Requirements
 
@@ -51,13 +51,7 @@ Reload tmux (`tmux source ~/.tmux.conf`), then press `prefix + I`. The install w
   ```
 
 - **Codex** — run `tmux-agent-sidebar setup codex --install` (merges the hooks into `~/.codex/hooks.json` and enables `codex_hooks` in `config.toml`), then restart Codex. Alternatively, open a Codex pane, press `prefix + e`, click the yellow `ⓘ` badge, copy the setup prompt and paste it into the Codex pane.
-- **OpenCode** — symlink just the plugin file so your existing `~/.config/opencode/plugins/` contents stay untouched:
-
-  ```sh
-  mkdir -p ~/.config/opencode/plugins
-  ln -sf ~/.tmux/plugins/tmux-agent-sidebar/.opencode/plugins/tmux-agent-sidebar.js \
-    ~/.config/opencode/plugins/tmux-agent-sidebar.js
-  ```
+- **OpenCode** — run `tmux-agent-sidebar setup opencode --install`, then restart OpenCode. It symlinks just the plugin file into `~/.config/opencode/plugins/` (or `$XDG_CONFIG_HOME/opencode/plugins/`), so your existing plugins there stay untouched.
 
 - **Cursor** — run `tmux-agent-sidebar setup cursor --install` (merges the hooks into `~/.cursor/hooks.json`), then restart `cursor-agent`. The `ⓘ` badge flow from a Cursor pane works too.
 - **agy** (Antigravity CLI) — run `tmux-agent-sidebar setup agy --install` (adds a `tmux-agent-sidebar` hook group to `~/.gemini/config/hooks.json`), then restart agy. The `ⓘ` badge flow from an agy pane works too.

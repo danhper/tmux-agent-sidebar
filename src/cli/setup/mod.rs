@@ -664,7 +664,8 @@ fn run_setup(args: &[String], hook_script: &str) -> (i32, Option<serde_json::Val
     }
 }
 
-const SETUP_USAGE: &str = "usage: tmux-agent-sidebar setup [claude|codex|cursor|agy] [--install]";
+const SETUP_USAGE: &str = "usage: tmux-agent-sidebar setup [claude|codex|cursor|agy] [--install]\n       \
+     tmux-agent-sidebar setup opencode --install";
 
 pub(crate) fn cmd_setup(args: &[String]) -> i32 {
     let install = args.iter().any(|a| a == "--install");
@@ -675,9 +676,11 @@ pub(crate) fn cmd_setup(args: &[String]) -> i32 {
             eprintln!("{SETUP_USAGE}");
             return 2;
         };
-        if build_agent_snippet(agent, &resolved.path).is_none() {
+        let is_opencode = agent == "opencode";
+        if !is_opencode && build_agent_snippet(agent, &resolved.path).is_none() {
             eprintln!(
-                "error: unknown agent '{agent}' (expected 'claude', 'codex', 'cursor', or 'agy')"
+                "error: unknown agent '{agent}' \
+                 (expected 'claude', 'codex', 'cursor', 'agy', or 'opencode')"
             );
             return 2;
         }
@@ -688,9 +691,19 @@ pub(crate) fn cmd_setup(args: &[String]) -> i32 {
             );
             return 1;
         }
+        if is_opencode {
+            return install::cmd_install_opencode(&resolved.path);
+        }
         return install::cmd_install(agent, &resolved.path);
     }
     let args = args.as_slice();
+    if args == ["opencode"] {
+        eprintln!(
+            "OpenCode uses a plugin file instead of hook config. \
+             Run `tmux-agent-sidebar setup opencode --install` to link it."
+        );
+        return 2;
+    }
     if !resolved.detected {
         eprintln!(
             "warning: could not locate hook.sh relative to the running \

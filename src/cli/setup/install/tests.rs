@@ -189,3 +189,83 @@ fn install_into_refuses_invalid_json_without_writing() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ not json");
     assert!(!dir.path().join("hooks.json.bak").exists());
 }
+
+fn plugin_fixture() -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir
+        .path()
+        .join("repo/.opencode/plugins/tmux-agent-sidebar.js");
+    std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+    std::fs::write(&source, "// plugin\n").unwrap();
+    let dest = dir
+        .path()
+        .join("config/opencode/plugins/tmux-agent-sidebar.js");
+    (dir, source, dest)
+}
+
+#[test]
+fn opencode_plugin_source_sits_next_to_hook_script() {
+    assert_eq!(
+        opencode_plugin_source("/plug/hook.sh").unwrap(),
+        PathBuf::from("/plug/.opencode/plugins/tmux-agent-sidebar.js")
+    );
+}
+
+#[test]
+fn link_opencode_plugin_creates_symlink_then_is_a_no_op() {
+    let (_dir, source, dest) = plugin_fixture();
+    let other = dest.with_file_name("other-plugin.js");
+    std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+    std::fs::write(&other, "// keep me\n").unwrap();
+
+    assert_eq!(link_opencode_plugin(&source, &dest), Ok(PluginLink::Linked));
+    assert_eq!(std::fs::read_link(&dest).unwrap(), source);
+    assert_eq!(
+        link_opencode_plugin(&source, &dest),
+        Ok(PluginLink::AlreadyLinked)
+    );
+    assert_eq!(std::fs::read_to_string(&other).unwrap(), "// keep me\n");
+}
+
+#[test]
+fn link_opencode_plugin_replaces_stale_symlink() {
+    let (dir, source, dest) = plugin_fixture();
+    std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(dir.path().join("old-checkout.js"), &dest).unwrap();
+
+    assert_eq!(
+        link_opencode_plugin(&source, &dest),
+        Ok(PluginLink::Replaced)
+    );
+    assert_eq!(std::fs::read_link(&dest).unwrap(), source);
+    assert!(!dest.with_file_name("tmux-agent-sidebar.js.bak").exists());
+}
+
+#[test]
+fn link_opencode_plugin_backs_up_copied_file() {
+    let (_dir, source, dest) = plugin_fixture();
+    std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+    std::fs::write(&dest, "// old copy\n").unwrap();
+
+    assert_eq!(
+        link_opencode_plugin(&source, &dest),
+        Ok(PluginLink::Replaced)
+    );
+    assert_eq!(std::fs::read_link(&dest).unwrap(), source);
+    assert_eq!(
+        std::fs::read_to_string(dest.with_file_name("tmux-agent-sidebar.js.bak")).unwrap(),
+        "// old copy\n"
+    );
+}
+
+#[test]
+fn link_opencode_plugin_refuses_missing_source_and_directory_dest() {
+    let (dir, source, dest) = plugin_fixture();
+    let missing = dir.path().join("nope.js");
+    assert!(link_opencode_plugin(&missing, &dest).is_err());
+    assert!(!dest.exists());
+
+    std::fs::create_dir_all(&dest).unwrap();
+    assert!(link_opencode_plugin(&source, &dest).is_err());
+    assert!(dest.is_dir());
+}

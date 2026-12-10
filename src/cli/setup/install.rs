@@ -9,7 +9,7 @@
 
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
@@ -277,6 +277,127 @@ pub(crate) fn cmd_install(agent: &str, hook_script: &str) -> i32 {
             if added > 0 || flag.is_some() {
                 eprintln!("Restart {agent} to pick up the change.");
             }
+            0
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            1
+        }
+    }
+}
+
+/// File name of the OpenCode plugin bridge, both in the repository's
+/// `.opencode/plugins/` and in OpenCode's global plugin directory.
+const OPENCODE_PLUGIN_FILE: &str = "tmux-agent-sidebar.js";
+
+/// The bundled plugin bridge, located next to `hook.sh`.
+fn opencode_plugin_source(hook_script: &str) -> Option<PathBuf> {
+    Some(
+        Path::new(hook_script)
+            .parent()?
+            .join(".opencode/plugins")
+            .join(OPENCODE_PLUGIN_FILE),
+    )
+}
+
+/// Where OpenCode looks for global plugins:
+/// `$XDG_CONFIG_HOME/opencode/plugins/` (default `~/.config`).
+fn opencode_plugin_dest() -> Option<PathBuf> {
+    let config_home = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    Some(
+        config_home
+            .join("opencode/plugins")
+            .join(OPENCODE_PLUGIN_FILE),
+    )
+}
+
+/// What `link_opencode_plugin` did.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum PluginLink {
+    /// `dest` already resolves to `source`; nothing was touched.
+    AlreadyLinked,
+    /// `dest` did not exist and a symlink was created.
+    Linked,
+    /// `dest` pointed elsewhere (a stale symlink, or a copied file that was
+    /// moved to `<dest>.bak`) and was replaced with a symlink.
+    Replaced,
+}
+
+/// Point `dest` at `source` with a symlink, so OpenCode loads the bundled
+/// plugin and picks up updates to it. Only this one file is touched, so
+/// other plugins in the directory stay as they are. The link is swapped in
+/// atomically.
+pub(crate) fn link_opencode_plugin(source: &Path, dest: &Path) -> Result<PluginLink, String> {
+    if !source.is_file() {
+        return Err(format!("plugin file not found at {}", source.display()));
+    }
+    let err = |e: io::Error| format!("{}: {e}", dest.display());
+    let outcome = match std::fs::symlink_metadata(dest) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => PluginLink::Linked,
+        Err(e) => return Err(err(e)),
+        Ok(meta) if meta.is_dir() => {
+            return Err(format!(
+                "{} is a directory; remove it first",
+                dest.display()
+            ));
+        }
+        Ok(meta) => {
+            let same = std::fs::canonicalize(dest)
+                .ok()
+                .is_some_and(|d| std::fs::canonicalize(source).ok() == Some(d));
+            if same && meta.file_type().is_symlink() {
+                return Ok(PluginLink::AlreadyLinked);
+            }
+            if !meta.file_type().is_symlink() {
+                let mut backup = dest.as_os_str().to_owned();
+                backup.push(".bak");
+                std::fs::copy(dest, &backup).map_err(err)?;
+            }
+            PluginLink::Replaced
+        }
+    };
+    if let Some(dir) = dest.parent() {
+        std::fs::create_dir_all(dir).map_err(err)?;
+    }
+    let temporary = dest.with_file_name(format!(
+        ".{OPENCODE_PLUGIN_FILE}.sidebar-{}.tmp",
+        std::process::id()
+    ));
+    let result = std::os::unix::fs::symlink(source, &temporary)
+        .and_then(|()| std::fs::rename(&temporary, dest));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    result.map_err(err)?;
+    Ok(outcome)
+}
+
+/// Entry point for `setup opencode --install`.
+pub(crate) fn cmd_install_opencode(hook_script: &str) -> i32 {
+    let (Some(source), Some(dest)) = (opencode_plugin_source(hook_script), opencode_plugin_dest())
+    else {
+        eprintln!("error: cannot locate the OpenCode plugin directory (is $HOME set?)");
+        return 1;
+    };
+    match link_opencode_plugin(&source, &dest) {
+        Ok(PluginLink::AlreadyLinked) => {
+            eprintln!("opencode plugin already linked at {}", dest.display());
+            0
+        }
+        Ok(outcome) => {
+            let verb = if outcome == PluginLink::Linked {
+                "Linked"
+            } else {
+                "Replaced"
+            };
+            eprintln!(
+                "{verb} {} -> {}\nRestart opencode to pick up the change.",
+                dest.display(),
+                source.display()
+            );
             0
         }
         Err(e) => {
