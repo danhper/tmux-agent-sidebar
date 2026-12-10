@@ -3,23 +3,34 @@ title: Codex setup
 description: Wire up the Codex hooks from inside a Codex pane.
 ---
 
-Codex registers hooks through a one-paste flow driven by the sidebar itself.
+Codex registers hooks with a single command:
 
-Before Codex will load hooks, enable the feature flag in `~/.codex/config.toml`:
+```sh
+~/.tmux/plugins/tmux-agent-sidebar/target/release/tmux-agent-sidebar setup codex --install
+```
+
+This merges the sidebar's hooks into `$CODEX_HOME/hooks.json` (default
+`~/.codex/hooks.json`) and enables the feature flag Codex needs before it
+loads hooks, in `config.toml`:
 
 ```toml
 [features]
 codex_hooks = true
 ```
 
-If you already have a `[features]` table, add `codex_hooks = true` under it.
+Existing hooks, settings and comments are kept, and each file it changes is
+backed up next to it as `.bak`. Running it again is a no-op. Restart Codex
+afterwards so the feature flag takes effect.
 
-## Steps
+Without `--install`, `setup codex` only prints the hooks snippet so you can
+merge it yourself.
+
+## From the sidebar
 
 1. Open a Codex pane in tmux and focus it.
 2. Press `prefix + e` to toggle the sidebar. A yellow `ⓘ` badge appears in the top row when required hooks are missing.
 3. Click `ⓘ`, then click `[copy]` next to `codex` in the Notices popup.
-4. Switch back to the Codex pane and paste. Codex runs `tmux-agent-sidebar setup codex` and merges the hooks into `~/.codex/hooks.json`.
+4. Switch back to the Codex pane and paste. Codex runs `tmux-agent-sidebar setup codex --install`.
 5. Restart Codex after changing `config.toml` so the feature flag takes effect.
 
 ## Shared daemon mode (Linux and macOS)

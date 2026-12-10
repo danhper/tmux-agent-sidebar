@@ -614,7 +614,11 @@ pub(crate) fn config_path_for_agent(agent: &str) -> Option<PathBuf> {
     let home = PathBuf::from(home);
     match agent {
         "claude" => Some(home.join(".claude/settings.json")),
-        "codex" => Some(home.join(".codex/hooks.json")),
+        "codex" => Some(
+            crate::codex_daemon::codex_home()
+                .unwrap_or_else(|| home.join(".codex"))
+                .join("hooks.json"),
+        ),
         "cursor" => Some(home.join(".cursor/hooks.json")),
         "agy" => Some(home.join(".gemini/config/hooks.json")),
         _ => None,
@@ -654,14 +658,39 @@ fn run_setup(args: &[String], hook_script: &str) -> (i32, Option<serde_json::Val
             }
         },
         _ => {
-            eprintln!("usage: tmux-agent-sidebar setup [claude|codex|cursor|agy]");
+            eprintln!("{SETUP_USAGE}");
             (2, None)
         }
     }
 }
 
+const SETUP_USAGE: &str = "usage: tmux-agent-sidebar setup [claude|codex|cursor|agy] [--install]";
+
 pub(crate) fn cmd_setup(args: &[String]) -> i32 {
+    let install = args.iter().any(|a| a == "--install");
+    let args: Vec<String> = args.iter().filter(|a| *a != "--install").cloned().collect();
     let resolved = resolve_hook_script();
+    if install {
+        let [agent] = args.as_slice() else {
+            eprintln!("{SETUP_USAGE}");
+            return 2;
+        };
+        if build_agent_snippet(agent, &resolved.path).is_none() {
+            eprintln!(
+                "error: unknown agent '{agent}' (expected 'claude', 'codex', 'cursor', or 'agy')"
+            );
+            return 2;
+        }
+        if !resolved.detected {
+            eprintln!(
+                "error: could not locate hook.sh relative to the running binary; \
+                 run the tmux-agent-sidebar binary from the plugin directory"
+            );
+            return 1;
+        }
+        return install::cmd_install(agent, &resolved.path);
+    }
+    let args = args.as_slice();
     if !resolved.detected {
         eprintln!(
             "warning: could not locate hook.sh relative to the running \
@@ -682,6 +711,8 @@ pub(crate) fn cmd_setup(args: &[String]) -> i32 {
     }
     code
 }
+
+pub(crate) mod install;
 
 #[cfg(test)]
 mod tests;

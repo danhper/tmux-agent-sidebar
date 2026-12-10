@@ -11,13 +11,13 @@ use crate::tmux::{AGY_AGENT, CLAUDE_AGENT, CODEX_AGENT, CURSOR_AGENT};
 ///   install layouts get a working install path. If `current_exe()`
 ///   fails, the prompt still works because the plugin root falls back
 ///   to the canonical TPM path.
-/// - **Codex**: emits the legacy `setup codex` prompt because Codex CLI
+/// - **Codex**: emits a `setup codex --install` prompt because Codex CLI
 ///   has no plugin mechanism upstream. This branch genuinely needs the
 ///   running executable path, so it returns `None` if `current_exe()`
 ///   cannot be resolved.
-/// - **Cursor**: same `setup cursor` flow, targeting `~/.cursor/hooks.json`
+/// - **Cursor**: same `setup cursor --install` flow, targeting `~/.cursor/hooks.json`
 ///   (Cursor's own `{"version": 1, "hooks": {...}}` format).
-/// - **agy**: same `setup agy` flow, targeting `~/.gemini/config/hooks.json`
+/// - **agy**: same `setup agy --install` flow, targeting `~/.gemini/config/hooks.json`
 ///   (handlers grouped under a top-level hook name).
 ///
 /// Returns `None` for unknown agents.
@@ -34,38 +34,31 @@ pub(crate) fn prompt_for_agent(agent: &str) -> Option<String> {
             let exe_path =
                 crate::cli::setup::shell_quote(&std::env::current_exe().ok()?.to_string_lossy());
             Some(format!(
-                "Run {exe_path} setup codex. Before pasting the hooks, make sure \
-                 ~/.codex/config.toml contains:\n\
-                 \n\
-                 [features]\n\
-                 codex_hooks = true\n\
-                 \n\
-                 Add these hooks to ~/.codex/hooks.json. If hooks already \
-                 exist, merge them without making destructive changes. Restart \
-                 Codex after changing config.toml so the feature flag takes effect."
+                "Run {exe_path} setup codex --install. It adds the sidebar's hooks to \
+                 ~/.codex/hooks.json and sets codex_hooks = true under [features] in \
+                 ~/.codex/config.toml, keeping everything else (backups are saved as \
+                 .bak). Restart Codex afterwards so the feature flag and hooks take effect."
             ))
         }
         CURSOR_AGENT => {
             let exe_path =
                 crate::cli::setup::shell_quote(&std::env::current_exe().ok()?.to_string_lossy());
             Some(format!(
-                "Run {exe_path} setup cursor. It prints a Cursor hooks.json document \
-                 (top-level \"version\": 1 plus a \"hooks\" object keyed by Cursor \
-                 event name). Merge those entries into ~/.cursor/hooks.json — create \
-                 the file if it does not exist, and if hooks already exist, merge \
-                 them without making destructive changes. Restart cursor-agent so \
-                 the new hooks are picked up."
+                "Run {exe_path} setup cursor --install. It merges the sidebar's hooks \
+                 into ~/.cursor/hooks.json (a \"version\": 1 document with a \"hooks\" \
+                 object keyed by Cursor event name), creating the file if needed and \
+                 keeping existing hooks. Restart cursor-agent so the new hooks are \
+                 picked up."
             ))
         }
         AGY_AGENT => {
             let exe_path =
                 crate::cli::setup::shell_quote(&std::env::current_exe().ok()?.to_string_lossy());
             Some(format!(
-                "Run {exe_path} setup agy. It prints an agy hooks.json document whose \
-                 single top-level key, \"tmux-agent-sidebar\", groups the handlers by \
-                 event name. Add that key to ~/.gemini/config/hooks.json — create the \
-                 file if it does not exist, and keep every other hook group untouched. \
-                 Restart agy so the new hooks are picked up."
+                "Run {exe_path} setup agy --install. It adds a \"tmux-agent-sidebar\" hook \
+                 group to ~/.gemini/config/hooks.json, creating the file if needed and \
+                 keeping every other hook group untouched. Restart agy so the new hooks \
+                 are picked up."
             ))
         }
         _ => None,
@@ -158,7 +151,7 @@ mod tests {
             codex.contains(&exe),
             "codex prompt missing current_exe path: {codex}"
         );
-        assert!(codex.contains("setup codex"));
+        assert!(codex.contains("setup codex --install"));
         assert!(codex.contains("~/.codex/config.toml"));
         assert!(codex.contains("~/.codex/hooks.json"));
         assert!(codex.contains("codex_hooks = true"));
@@ -174,7 +167,7 @@ mod tests {
         let quoted = crate::cli::setup::shell_quote(&exe);
         let cursor = prompt_for_agent("cursor").unwrap();
         assert!(
-            cursor.contains(&format!("Run {quoted} setup cursor")),
+            cursor.contains(&format!("Run {quoted} setup cursor --install")),
             "cursor prompt missing quoted current_exe path: {cursor}"
         );
         assert!(cursor.contains("~/.cursor/hooks.json"));
@@ -191,7 +184,10 @@ mod tests {
             .into_owned();
         let quoted = crate::cli::setup::shell_quote(&exe);
         let agy = prompt_for_agent("agy").unwrap();
-        assert!(agy.contains(&format!("Run {quoted} setup agy")), "{agy}");
+        assert!(
+            agy.contains(&format!("Run {quoted} setup agy --install")),
+            "{agy}"
+        );
         assert!(agy.contains("~/.gemini/config/hooks.json"));
         assert!(agy.contains("\"tmux-agent-sidebar\""));
         assert!(agy.contains("Restart agy"));

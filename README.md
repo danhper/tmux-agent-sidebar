@@ -50,7 +50,7 @@ Reload tmux (`tmux source ~/.tmux.conf`), then press `prefix + I`. The install w
   /plugin install tmux-agent-sidebar@hiroppy
   ```
 
-- **Codex** — open a Codex pane, press `prefix + e`, click the yellow `ⓘ` badge, copy the setup snippet, paste it into the Codex pane.
+- **Codex** — run `tmux-agent-sidebar setup codex --install` (merges the hooks into `~/.codex/hooks.json` and enables `codex_hooks` in `config.toml`), then restart Codex. Alternatively, open a Codex pane, press `prefix + e`, click the yellow `ⓘ` badge, copy the setup prompt and paste it into the Codex pane.
 - **OpenCode** — symlink just the plugin file so your existing `~/.config/opencode/plugins/` contents stay untouched:
 
   ```sh
@@ -59,8 +59,8 @@ Reload tmux (`tmux source ~/.tmux.conf`), then press `prefix + I`. The install w
     ~/.config/opencode/plugins/tmux-agent-sidebar.js
   ```
 
-- **Cursor** — open a `cursor-agent` pane, press `prefix + e`, click the yellow `ⓘ` badge, copy the setup snippet, paste it into the Cursor pane. The hooks land in `~/.cursor/hooks.json` (or run `tmux-agent-sidebar setup cursor` and merge the output yourself).
-- **agy** (Antigravity CLI) — open an `agy` pane, press `prefix + e`, click the yellow `ⓘ` badge, copy the setup snippet, paste it into the agy pane, then restart agy. The hooks land in `~/.gemini/config/hooks.json` as a `tmux-agent-sidebar` hook group (or run `tmux-agent-sidebar setup agy` and merge the output yourself).
+- **Cursor** — run `tmux-agent-sidebar setup cursor --install` (merges the hooks into `~/.cursor/hooks.json`), then restart `cursor-agent`. The `ⓘ` badge flow from a Cursor pane works too.
+- **agy** (Antigravity CLI) — run `tmux-agent-sidebar setup agy --install` (adds a `tmux-agent-sidebar` hook group to `~/.gemini/config/hooks.json`), then restart agy. The `ⓘ` badge flow from an agy pane works too.
 
 Full walkthroughs: [Claude Code setup](https://hiroppy.github.io/tmux-agent-sidebar/getting-started/claude-code/) · [Codex setup](https://hiroppy.github.io/tmux-agent-sidebar/getting-started/codex/) · [OpenCode setup](https://hiroppy.github.io/tmux-agent-sidebar/getting-started/opencode/) · [Cursor setup](https://hiroppy.github.io/tmux-agent-sidebar/getting-started/cursor/) · [agy setup](https://hiroppy.github.io/tmux-agent-sidebar/getting-started/agy/)
 

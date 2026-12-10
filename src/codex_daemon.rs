@@ -2,8 +2,7 @@
 //! its terminal title; tmux owns the pane identity. Never infer a binding from
 //! cwd, recency, or the daemon's inherited TMUX_PANE.
 use std::collections::HashMap;
-use std::io::{self, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::io;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -245,29 +244,8 @@ pub(crate) fn setup() -> i32 {
         };
         let updated = configure_title(&config)?;
         if updated != config {
-            std::fs::create_dir_all(&home).map_err(|e| e.to_string())?;
-            let temporary =
-                path.with_file_name(format!(".config.sidebar-{}.tmp", std::process::id()));
-            let result = (|| -> io::Result<()> {
-                let mut file = std::fs::OpenOptions::new()
-                    .create_new(true)
-                    .write(true)
-                    .mode(0o600)
-                    .open(&temporary)?;
-                if let Ok(metadata) = std::fs::metadata(&path) {
-                    file.set_permissions(metadata.permissions())?;
-                }
-                file.write_all(updated.as_bytes())?;
-                file.sync_all()?;
-                if std::fs::read_to_string(&path).unwrap_or_default() != config {
-                    return Err(io::Error::other("config.toml changed during setup; retry"));
-                }
-                std::fs::rename(&temporary, &path)
-            })();
-            if result.is_err() {
-                let _ = std::fs::remove_file(&temporary);
-            }
-            result.map_err(|e| e.to_string())?;
+            crate::cli::setup::install::replace_file(&path, &config, &updated)
+                .map_err(|e| e.to_string())?;
         }
         Ok(())
     })();
