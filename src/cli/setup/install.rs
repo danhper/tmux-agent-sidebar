@@ -286,8 +286,10 @@ pub(crate) fn cmd_install(agent: &str, hook_script: &str) -> i32 {
     }
 }
 
-/// File name of the OpenCode plugin bridge, both in the repository's
-/// `.opencode/plugins/` and in OpenCode's global plugin directory.
+/// File name of the OpenCode plugin bridge, both in
+/// the repository's `opencode/` folder and in OpenCode's global plugin
+/// directory. It is kept out of `.opencode/plugins/` so OpenCode does not
+/// load it a second time as a project plugin when run inside this repo.
 const OPENCODE_PLUGIN_FILE: &str = "tmux-agent-sidebar.js";
 
 /// The bundled plugin bridge, located next to `hook.sh`.
@@ -295,7 +297,7 @@ fn opencode_plugin_source(hook_script: &str) -> Option<PathBuf> {
     Some(
         Path::new(hook_script)
             .parent()?
-            .join(".opencode/plugins")
+            .join("opencode")
             .join(OPENCODE_PLUGIN_FILE),
     )
 }
@@ -313,6 +315,11 @@ fn opencode_plugin_dest() -> Option<PathBuf> {
             .join(OPENCODE_PLUGIN_FILE),
     )
 }
+
+/// OpenCode 2 runs plugins in a server shared by every pane unless started
+/// with `--standalone`, and the bridge needs a server per pane.
+const OPENCODE_STANDALONE_NOTE: &str = "Start opencode with `--standalone` (e.g. alias opencode='opencode --standalone') \
+     so the sidebar can tell which pane each session runs in. Requires OpenCode 2.5+.";
 
 /// What `link_opencode_plugin` did.
 #[derive(Debug, PartialEq, Eq)]
@@ -385,6 +392,7 @@ pub(crate) fn cmd_install_opencode(hook_script: &str) -> i32 {
     match link_opencode_plugin(&source, &dest) {
         Ok(PluginLink::AlreadyLinked) => {
             eprintln!("opencode plugin already linked at {}", dest.display());
+            eprintln!("{OPENCODE_STANDALONE_NOTE}");
             0
         }
         Ok(outcome) => {
@@ -398,6 +406,7 @@ pub(crate) fn cmd_install_opencode(hook_script: &str) -> i32 {
                 dest.display(),
                 source.display()
             );
+            eprintln!("{OPENCODE_STANDALONE_NOTE}");
             0
         }
         Err(e) => {

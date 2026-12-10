@@ -14,7 +14,8 @@ pub struct OpenCodeAdapter;
 /// a single vocabulary across agents.
 fn normalize_tool_name(raw: &str) -> String {
     let canonical = match raw {
-        "bash" => CanonicalTool::Bash,
+        // OpenCode 2 renamed `bash` to `shell` and `task` to `subagent`.
+        "bash" | "shell" => CanonicalTool::Bash,
         "read" => CanonicalTool::Read,
         "write" => CanonicalTool::Write,
         "edit" | "multiedit" => CanonicalTool::Edit,
@@ -22,7 +23,7 @@ fn normalize_tool_name(raw: &str) -> String {
         "grep" => CanonicalTool::Grep,
         "webfetch" => CanonicalTool::WebFetch,
         "websearch" => CanonicalTool::WebSearch,
-        "task" => CanonicalTool::Agent,
+        "task" | "subagent" => CanonicalTool::Agent,
         "skill" => CanonicalTool::Skill,
         "lsp" => CanonicalTool::Lsp,
         "todowrite" => CanonicalTool::TodoWrite,
@@ -40,7 +41,8 @@ fn normalize_tool_input(tool_name: &str, input: Value) -> Value {
         return input;
     };
     let rewrites: &[(&str, &str)] = match tool_name {
-        "Read" | "Write" | "Edit" => &[("filePath", "file_path")],
+        // OpenCode 1 used `filePath`, OpenCode 2 uses `path`.
+        "Read" | "Write" | "Edit" => &[("filePath", "file_path"), ("path", "file_path")],
         _ => &[],
     };
     copy_keys(&mut map, rewrites);
@@ -259,6 +261,40 @@ mod tests {
                 assert_eq!(tool_input["filePath"], "/home/user/src/main.rs");
             }
             other => panic!("expected ActivityLog, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn activity_log_maps_opencode2_tool_names_and_path_key() {
+        let adapter = OpenCodeAdapter;
+        for (raw, input, canonical, key) in [
+            ("shell", json!({"command": "ls"}), "Bash", "command"),
+            ("subagent", json!({}), "Agent", ""),
+            ("edit", json!({"path": "/src/a.rs"}), "Edit", "file_path"),
+            ("write", json!({"path": "/src/a.rs"}), "Write", "file_path"),
+            ("read", json!({"path": "/src/a.rs"}), "Read", "file_path"),
+        ] {
+            let event = adapter
+                .parse(
+                    "activity-log",
+                    &json!({ "tool_name": raw, "tool_input": input }),
+                )
+                .unwrap();
+            let AgentEvent::ActivityLog {
+                tool_name,
+                tool_input,
+                ..
+            } = event
+            else {
+                panic!("expected ActivityLog for {raw}");
+            };
+            assert_eq!(tool_name, canonical, "{raw}");
+            if key == "file_path" {
+                assert_eq!(tool_input["file_path"], "/src/a.rs", "{raw}");
+                assert_eq!(tool_input["path"], "/src/a.rs", "{raw}");
+            } else if !key.is_empty() {
+                assert_eq!(tool_input[key], "ls", "{raw}");
+            }
         }
     }
 

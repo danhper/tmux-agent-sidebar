@@ -192,9 +192,7 @@ fn install_into_refuses_invalid_json_without_writing() {
 
 fn plugin_fixture() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
-    let source = dir
-        .path()
-        .join("repo/.opencode/plugins/tmux-agent-sidebar.js");
+    let source = dir.path().join("repo/opencode/tmux-agent-sidebar.js");
     std::fs::create_dir_all(source.parent().unwrap()).unwrap();
     std::fs::write(&source, "// plugin\n").unwrap();
     let dest = dir
@@ -207,7 +205,7 @@ fn plugin_fixture() -> (tempfile::TempDir, PathBuf, PathBuf) {
 fn opencode_plugin_source_sits_next_to_hook_script() {
     assert_eq!(
         opencode_plugin_source("/plug/hook.sh").unwrap(),
-        PathBuf::from("/plug/.opencode/plugins/tmux-agent-sidebar.js")
+        PathBuf::from("/plug/opencode/tmux-agent-sidebar.js")
     );
 }
 
