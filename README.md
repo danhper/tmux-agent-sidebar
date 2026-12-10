@@ -21,7 +21,7 @@
 - **Desktop notifications** 
   — native alerts when an agent finishes, needs permission, or errors out
 
-OpenCode (2.5+, run with `--standalone`) uses a small local plugin bridge instead of per-event hook config. The plugin lives at `opencode/tmux-agent-sidebar.js`; `setup opencode --install` symlinks it as a single file into `~/.config/opencode/plugins/` so it coexists with any existing plugins.
+OpenCode (2.5+) uses a small plugin bridge instead of per-event hook config. The plugin lives in `opencode/tmux-agent-sidebar/` and runs inside each OpenCode terminal UI, so every pane reports its own sessions even when they share OpenCode's background server; `setup opencode --install` links the folder into `~/.config/opencode/plugins/`.
 
 ## Requirements
 
@@ -51,7 +51,7 @@ Reload tmux (`tmux source ~/.tmux.conf`), then press `prefix + I`. The install w
   ```
 
 - **Codex** — run `tmux-agent-sidebar setup codex --install` (merges the hooks into `~/.codex/hooks.json` and enables `codex_hooks` in `config.toml`), then restart Codex. Alternatively, open a Codex pane, press `prefix + e`, click the yellow `ⓘ` badge, copy the setup prompt and paste it into the Codex pane.
-- **OpenCode** (2.5+) — run `tmux-agent-sidebar setup opencode --install`, then start OpenCode with `--standalone` (e.g. `alias opencode='opencode --standalone'`). The command symlinks just the plugin file into `~/.config/opencode/plugins/` (or `$XDG_CONFIG_HOME/opencode/plugins/`), so your existing plugins there stay untouched. `--standalone` gives each pane its own OpenCode server; the shared background service cannot tell panes apart, so the plugin stays silent there.
+- **OpenCode** (2.5+) — run `tmux-agent-sidebar setup opencode --install`, then restart OpenCode. It symlinks the plugin folder into `~/.config/opencode/plugins/` (or under `$XDG_CONFIG_HOME`), leaving your other plugins untouched.
 
 - **Cursor** — run `tmux-agent-sidebar setup cursor --install` (merges the hooks into `~/.cursor/hooks.json`), then restart `cursor-agent`. The `ⓘ` badge flow from a Cursor pane works too.
 - **agy** (Antigravity CLI) — run `tmux-agent-sidebar setup agy --install` (adds a `tmux-agent-sidebar` hook group to `~/.gemini/config/hooks.json`), then restart agy. The `ⓘ` badge flow from an agy pane works too.

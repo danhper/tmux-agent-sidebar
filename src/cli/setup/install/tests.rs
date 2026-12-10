@@ -192,78 +192,91 @@ fn install_into_refuses_invalid_json_without_writing() {
 
 fn plugin_fixture() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
-    let source = dir.path().join("repo/opencode/tmux-agent-sidebar.js");
-    std::fs::create_dir_all(source.parent().unwrap()).unwrap();
-    std::fs::write(&source, "// plugin\n").unwrap();
-    let dest = dir
-        .path()
-        .join("config/opencode/plugins/tmux-agent-sidebar.js");
-    (dir, source, dest)
+    let source = dir.path().join("repo/opencode/tmux-agent-sidebar");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(source.join("tui.js"), "// plugin\n").unwrap();
+    let config_dir = dir.path().join("config/opencode");
+    (dir, source, config_dir)
 }
 
 #[test]
 fn opencode_plugin_source_sits_next_to_hook_script() {
     assert_eq!(
         opencode_plugin_source("/plug/hook.sh").unwrap(),
-        PathBuf::from("/plug/opencode/tmux-agent-sidebar.js")
+        PathBuf::from("/plug/opencode/tmux-agent-sidebar")
     );
 }
 
 #[test]
-fn link_opencode_plugin_creates_symlink_then_is_a_no_op() {
-    let (_dir, source, dest) = plugin_fixture();
-    let other = dest.with_file_name("other-plugin.js");
-    std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
-    std::fs::write(&other, "// keep me\n").unwrap();
+fn install_opencode_links_plugin_folder_then_is_a_no_op() {
+    let (_dir, source, config_dir) = plugin_fixture();
+    std::fs::create_dir_all(config_dir.join("plugins")).unwrap();
+    let other = config_dir.join("plugins/baum.js");
+    std::fs::write(&other, "// keep\n").unwrap();
 
-    assert_eq!(link_opencode_plugin(&source, &dest), Ok(PluginLink::Linked));
-    assert_eq!(std::fs::read_link(&dest).unwrap(), source);
+    let outcome = install_opencode_into(&config_dir, &source).unwrap();
     assert_eq!(
-        link_opencode_plugin(&source, &dest),
-        Ok(PluginLink::AlreadyLinked)
+        outcome,
+        OpenCodeInstall {
+            linked: true,
+            removed_legacy: None
+        }
     );
-    assert_eq!(std::fs::read_to_string(&other).unwrap(), "// keep me\n");
+    let dest = config_dir.join("plugins/tmux-agent-sidebar");
+    assert_eq!(std::fs::read_link(&dest).unwrap(), source);
+    assert!(dest.join("tui.js").is_file());
+
+    let again = install_opencode_into(&config_dir, &source).unwrap();
+    assert_eq!(again, OpenCodeInstall::default());
+    assert_eq!(std::fs::read_to_string(&other).unwrap(), "// keep\n");
 }
 
 #[test]
-fn link_opencode_plugin_replaces_stale_symlink() {
-    let (dir, source, dest) = plugin_fixture();
-    std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
-    std::os::unix::fs::symlink(dir.path().join("old-checkout.js"), &dest).unwrap();
+fn install_opencode_repoints_stale_link() {
+    let (dir, source, config_dir) = plugin_fixture();
+    let plugins = config_dir.join("plugins");
+    std::fs::create_dir_all(&plugins).unwrap();
+    let dest = plugins.join("tmux-agent-sidebar");
+    std::os::unix::fs::symlink(dir.path().join("old-checkout"), &dest).unwrap();
 
-    assert_eq!(
-        link_opencode_plugin(&source, &dest),
-        Ok(PluginLink::Replaced)
-    );
+    assert!(install_opencode_into(&config_dir, &source).unwrap().linked);
     assert_eq!(std::fs::read_link(&dest).unwrap(), source);
-    assert!(!dest.with_file_name("tmux-agent-sidebar.js.bak").exists());
 }
 
 #[test]
-fn link_opencode_plugin_backs_up_copied_file() {
-    let (_dir, source, dest) = plugin_fixture();
-    std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
-    std::fs::write(&dest, "// old copy\n").unwrap();
+fn install_opencode_removes_legacy_server_plugin() {
+    let (dir, source, config_dir) = plugin_fixture();
+    let plugins = config_dir.join("plugins");
+    std::fs::create_dir_all(&plugins).unwrap();
+    let legacy = plugins.join("tmux-agent-sidebar.js");
+    std::os::unix::fs::symlink(dir.path().join("old.js"), &legacy).unwrap();
 
+    let outcome = install_opencode_into(&config_dir, &source).unwrap();
+    assert_eq!(outcome.removed_legacy, Some(legacy.clone()));
+    assert!(std::fs::symlink_metadata(&legacy).is_err());
+
+    std::fs::write(&legacy, "// old copy\n").unwrap();
+    let outcome = install_opencode_into(&config_dir, &source).unwrap();
+    assert_eq!(outcome.removed_legacy, Some(legacy.clone()));
+    assert!(!legacy.exists());
     assert_eq!(
-        link_opencode_plugin(&source, &dest),
-        Ok(PluginLink::Replaced)
-    );
-    assert_eq!(std::fs::read_link(&dest).unwrap(), source);
-    assert_eq!(
-        std::fs::read_to_string(dest.with_file_name("tmux-agent-sidebar.js.bak")).unwrap(),
+        std::fs::read_to_string(plugins.join("tmux-agent-sidebar.js.bak")).unwrap(),
         "// old copy\n"
     );
 }
 
 #[test]
-fn link_opencode_plugin_refuses_missing_source_and_directory_dest() {
-    let (dir, source, dest) = plugin_fixture();
-    let missing = dir.path().join("nope.js");
-    assert!(link_opencode_plugin(&missing, &dest).is_err());
-    assert!(!dest.exists());
+fn install_opencode_refuses_real_folder_and_missing_source() {
+    let (dir, source, config_dir) = plugin_fixture();
+    assert!(install_opencode_into(&config_dir, &dir.path().join("nope")).is_err());
 
+    let dest = config_dir.join("plugins/tmux-agent-sidebar");
     std::fs::create_dir_all(&dest).unwrap();
-    assert!(link_opencode_plugin(&source, &dest).is_err());
-    assert!(dest.is_dir());
+    std::fs::write(dest.join("tui.js"), "// user's own\n").unwrap();
+    let err = install_opencode_into(&config_dir, &source).unwrap_err();
+    assert!(err.contains("not a link"), "{err}");
+    assert_eq!(
+        std::fs::read_to_string(dest.join("tui.js")).unwrap(),
+        "// user's own\n"
+    );
 }

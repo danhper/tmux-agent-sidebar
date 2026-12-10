@@ -286,127 +286,139 @@ pub(crate) fn cmd_install(agent: &str, hook_script: &str) -> i32 {
     }
 }
 
-/// File name of the OpenCode plugin bridge, both in
-/// the repository's `opencode/` folder and in OpenCode's global plugin
-/// directory. It is kept out of `.opencode/plugins/` so OpenCode does not
-/// load it a second time as a project plugin when run inside this repo.
-const OPENCODE_PLUGIN_FILE: &str = "tmux-agent-sidebar.js";
+/// The OpenCode plugin bridge's folder, relative to the plugin root.
+/// OpenCode's terminal UI loads the `tui.js` of each folder in its
+/// `plugins/` directory, so the bridge is a folder holding `tui.js`. It is
+/// kept out of `.opencode/plugins/` so OpenCode does not load it as a
+/// project plugin when run inside this repo.
+const OPENCODE_PLUGIN_DIR: &str = "opencode/tmux-agent-sidebar";
 
-/// The bundled plugin bridge, located next to `hook.sh`.
+/// Name of the link in OpenCode's `plugins/` directory.
+const OPENCODE_PLUGIN_LINK: &str = "tmux-agent-sidebar";
+
+/// The server-plugin link or copy older installs put in OpenCode's
+/// `plugins/` directory.
+const OPENCODE_LEGACY_PLUGIN_FILE: &str = "tmux-agent-sidebar.js";
+
+/// The bundled plugin folder, located next to `hook.sh`.
 fn opencode_plugin_source(hook_script: &str) -> Option<PathBuf> {
-    Some(
-        Path::new(hook_script)
-            .parent()?
-            .join("opencode")
-            .join(OPENCODE_PLUGIN_FILE),
-    )
+    Some(Path::new(hook_script).parent()?.join(OPENCODE_PLUGIN_DIR))
 }
 
-/// Where OpenCode looks for global plugins:
-/// `$XDG_CONFIG_HOME/opencode/plugins/` (default `~/.config`).
-fn opencode_plugin_dest() -> Option<PathBuf> {
+/// OpenCode's config folder: `$XDG_CONFIG_HOME/opencode` (default
+/// `~/.config/opencode`).
+fn opencode_config_dir() -> Option<PathBuf> {
     let config_home = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    Some(
-        config_home
-            .join("opencode/plugins")
-            .join(OPENCODE_PLUGIN_FILE),
-    )
+    Some(config_home.join("opencode"))
 }
 
-/// OpenCode 2 runs plugins in a server shared by every pane unless started
-/// with `--standalone`, and the bridge needs a server per pane.
-const OPENCODE_STANDALONE_NOTE: &str = "Start opencode with `--standalone` (e.g. alias opencode='opencode --standalone') \
-     so the sidebar can tell which pane each session runs in. Requires OpenCode 2.5+.";
-
-/// What `link_opencode_plugin` did.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum PluginLink {
-    /// `dest` already resolves to `source`; nothing was touched.
-    AlreadyLinked,
-    /// `dest` did not exist and a symlink was created.
-    Linked,
-    /// `dest` pointed elsewhere (a stale symlink, or a copied file that was
-    /// moved to `<dest>.bak`) and was replaced with a symlink.
-    Replaced,
+/// Prefix an I/O error with the path it concerns.
+fn io_err(path: &Path) -> impl Fn(io::Error) -> String + '_ {
+    move |e| format!("{}: {e}", path.display())
 }
 
-/// Point `dest` at `source` with a symlink, so OpenCode loads the bundled
-/// plugin and picks up updates to it. Only this one file is touched, so
-/// other plugins in the directory stay as they are. The link is swapped in
-/// atomically.
-pub(crate) fn link_opencode_plugin(source: &Path, dest: &Path) -> Result<PluginLink, String> {
-    if !source.is_file() {
-        return Err(format!("plugin file not found at {}", source.display()));
+/// What `install_opencode_into` did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct OpenCodeInstall {
+    /// The plugin link was created or repointed.
+    pub linked: bool,
+    /// A server-plugin copy from an older install was removed (a symlink)
+    /// or moved aside to `.bak` (a file).
+    pub removed_legacy: Option<PathBuf>,
+}
+
+/// Link `<config_dir>/plugins/tmux-agent-sidebar` to the bundled plugin
+/// folder `source`, and remove the server-plugin copy older installs left
+/// in `plugins/`. Other plugins are not touched. The link is swapped in
+/// atomically; a stale link (another checkout) is repointed.
+pub(crate) fn install_opencode_into(
+    config_dir: &Path,
+    source: &Path,
+) -> Result<OpenCodeInstall, String> {
+    if !source.join("tui.js").is_file() {
+        return Err(format!(
+            "plugin not found at {}",
+            source.join("tui.js").display()
+        ));
     }
-    let err = |e: io::Error| format!("{}: {e}", dest.display());
-    let outcome = match std::fs::symlink_metadata(dest) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => PluginLink::Linked,
-        Err(e) => return Err(err(e)),
-        Ok(meta) if meta.is_dir() => {
+    let plugins = config_dir.join("plugins");
+    let dest = plugins.join(OPENCODE_PLUGIN_LINK);
+
+    let linked = match std::fs::symlink_metadata(&dest) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => true,
+        Err(e) => return Err(io_err(&dest)(e)),
+        Ok(meta) if meta.file_type().is_symlink() => {
+            let current = std::fs::canonicalize(&dest).ok();
+            current.is_none() || current != std::fs::canonicalize(source).ok()
+        }
+        Ok(_) => {
+            // A real folder or file here may be the user's own; a `.bak`
+            // copy would itself be loaded as a plugin, so stop instead.
             return Err(format!(
-                "{} is a directory; remove it first",
+                "{} exists and is not a link; remove it, then rerun",
                 dest.display()
             ));
         }
-        Ok(meta) => {
-            let same = std::fs::canonicalize(dest)
-                .ok()
-                .is_some_and(|d| std::fs::canonicalize(source).ok() == Some(d));
-            if same && meta.file_type().is_symlink() {
-                return Ok(PluginLink::AlreadyLinked);
-            }
-            if !meta.file_type().is_symlink() {
-                let mut backup = dest.as_os_str().to_owned();
-                backup.push(".bak");
-                std::fs::copy(dest, &backup).map_err(err)?;
-            }
-            PluginLink::Replaced
-        }
     };
-    if let Some(dir) = dest.parent() {
-        std::fs::create_dir_all(dir).map_err(err)?;
+    if linked {
+        std::fs::create_dir_all(&plugins).map_err(io_err(&plugins))?;
+        let temporary = plugins.join(format!(
+            ".{OPENCODE_PLUGIN_LINK}.sidebar-{}.tmp",
+            std::process::id()
+        ));
+        let result = std::os::unix::fs::symlink(source, &temporary)
+            .and_then(|()| std::fs::rename(&temporary, &dest));
+        if result.is_err() {
+            let _ = std::fs::remove_file(&temporary);
+        }
+        result.map_err(io_err(&dest))?;
     }
-    let temporary = dest.with_file_name(format!(
-        ".{OPENCODE_PLUGIN_FILE}.sidebar-{}.tmp",
-        std::process::id()
-    ));
-    let result = std::os::unix::fs::symlink(source, &temporary)
-        .and_then(|()| std::fs::rename(&temporary, dest));
-    if result.is_err() {
-        let _ = std::fs::remove_file(&temporary);
-    }
-    result.map_err(err)?;
-    Ok(outcome)
+
+    let legacy = plugins.join(OPENCODE_LEGACY_PLUGIN_FILE);
+    let removed_legacy = match std::fs::symlink_metadata(&legacy) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            std::fs::remove_file(&legacy).map_err(io_err(&legacy))?;
+            Some(legacy)
+        }
+        Ok(meta) if meta.is_file() => {
+            let mut backup = legacy.as_os_str().to_owned();
+            backup.push(".bak");
+            std::fs::rename(&legacy, &backup).map_err(io_err(&legacy))?;
+            Some(legacy)
+        }
+        _ => None,
+    };
+    Ok(OpenCodeInstall {
+        linked,
+        removed_legacy,
+    })
 }
 
 /// Entry point for `setup opencode --install`.
 pub(crate) fn cmd_install_opencode(hook_script: &str) -> i32 {
-    let (Some(source), Some(dest)) = (opencode_plugin_source(hook_script), opencode_plugin_dest())
+    let (Some(source), Some(config_dir)) =
+        (opencode_plugin_source(hook_script), opencode_config_dir())
     else {
-        eprintln!("error: cannot locate the OpenCode plugin directory (is $HOME set?)");
+        eprintln!("error: cannot locate the OpenCode config folder (is $HOME set?)");
         return 1;
     };
-    match link_opencode_plugin(&source, &dest) {
-        Ok(PluginLink::AlreadyLinked) => {
-            eprintln!("opencode plugin already linked at {}", dest.display());
-            eprintln!("{OPENCODE_STANDALONE_NOTE}");
-            0
-        }
+    match install_opencode_into(&config_dir, &source) {
         Ok(outcome) => {
-            let verb = if outcome == PluginLink::Linked {
-                "Linked"
+            let dest = config_dir.join("plugins").join(OPENCODE_PLUGIN_LINK);
+            if outcome.linked {
+                eprintln!("Linked {} -> {}", dest.display(), source.display());
             } else {
-                "Replaced"
-            };
-            eprintln!(
-                "{verb} {} -> {}\nRestart opencode to pick up the change.",
-                dest.display(),
-                source.display()
-            );
-            eprintln!("{OPENCODE_STANDALONE_NOTE}");
+                eprintln!("opencode plugin already linked at {}", dest.display());
+            }
+            if let Some(legacy) = &outcome.removed_legacy {
+                eprintln!("Removed the old server plugin at {}", legacy.display());
+            }
+            if outcome.linked || outcome.removed_legacy.is_some() {
+                eprintln!("Restart opencode to pick up the change. Requires OpenCode 2.5+.");
+            }
             0
         }
         Err(e) => {
