@@ -27,6 +27,7 @@ impl Fixture {
             &[self.dir.path().join("claude")],
             &self.dir.path().join("codex"),
             &self.dir.path().join("opencode.db"),
+            &self.dir.path().join("conversation_summaries.db"),
         )
     }
 }
@@ -69,6 +70,7 @@ fn claude_titles_are_read_from_every_config_dir() {
         &homes,
         &fixture.dir.path().join("codex"),
         &fixture.dir.path().join("opencode.db"),
+        &fixture.dir.path().join("conversation_summaries.db"),
     );
     assert_eq!(
         names.get("default").map(String::as_str),
@@ -296,5 +298,50 @@ fn opencode_missing_or_invalid_db_yields_no_titles() {
     let mut f = Fixture::new();
     assert!(f.scan().is_empty());
     f.write("opencode.db", "not a sqlite database");
+    assert!(f.scan().is_empty());
+}
+
+fn agy_db(f: &Fixture, rows: &[(&str, &str)]) {
+    let conn = rusqlite::Connection::open(f.dir.path().join("conversation_summaries.db")).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE `conversation_summaries` (`conversation_id` text PRIMARY KEY, \
+         `title` text NOT NULL DEFAULT '');",
+    )
+    .unwrap();
+    for (id, title) in rows {
+        conn.execute(
+            "INSERT INTO conversation_summaries (conversation_id, title) VALUES (?1, ?2)",
+            [id, title],
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn agy_titles_found_and_empty_titles_ignored() {
+    let mut f = Fixture::new();
+    agy_db(
+        &f,
+        &[
+            ("conv-1", "  Agy\n Support   Review "),
+            ("conv-empty", ""),
+            ("conv-blank", "   \t "),
+        ],
+    );
+    let names = f.scan();
+    assert_eq!(
+        names.get("conv-1").map(String::as_str),
+        Some("Agy Support Review")
+    );
+    assert!(!names.contains_key("conv-empty"));
+    assert!(!names.contains_key("conv-blank"));
+    assert!(!names.contains_key("conv-unknown"));
+}
+
+#[test]
+fn agy_missing_or_invalid_db_yields_no_titles() {
+    let mut f = Fixture::new();
+    assert!(f.scan().is_empty());
+    f.write("conversation_summaries.db", "not a sqlite database");
     assert!(f.scan().is_empty());
 }

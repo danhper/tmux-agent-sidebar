@@ -283,7 +283,14 @@ fn handle_event(pane: &str, agent_name: &str, event: AgentEvent) -> i32 {
             tool_name,
             tool_input,
             tool_response,
-        } => activity::handle_activity_log(pane, &tool_name, &tool_input, &tool_response),
+            from_subagent,
+        } => activity::handle_activity_log(
+            pane,
+            &tool_name,
+            &tool_input,
+            &tool_response,
+            from_subagent,
+        ),
         AgentEvent::PermissionDenied {
             agent,
             cwd,

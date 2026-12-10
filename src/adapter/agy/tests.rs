@@ -104,14 +104,13 @@ fn subagent_lifecycle_events_are_dropped_but_tools_are_logged() {
         None
     );
     assert_eq!(AgyAdapter.parse("session-start", &sub(json!({}))), None);
-    assert!(
-        AgyAdapter
-            .parse(
-                "activity-log",
-                &sub(json!({"toolCall": {"name": "read_file", "args": {"Path": "/a.rs"}}}))
-            )
-            .is_some()
-    );
+    match AgyAdapter.parse(
+        "activity-log",
+        &sub(json!({"toolCall": {"name": "read_file", "args": {"Path": "/a.rs"}}})),
+    ) {
+        Some(AgentEvent::ActivityLog { from_subagent, .. }) => assert!(from_subagent),
+        other => panic!("expected subagent ActivityLog, got {other:?}"),
+    }
 }
 
 #[test]
@@ -173,6 +172,48 @@ fn last_response_skips_partial_leading_line() {
 }
 
 #[test]
+fn last_response_does_not_leak_across_user_turn_boundary() {
+    let jsonl = [
+        json!({"step_index": 0, "type": "USER_INPUT", "content": "turn 1"}),
+        json!({"step_index": 1, "type": "PLANNER_RESPONSE", "content": "Turn 1 answer"}),
+        json!({"step_index": 2, "type": "USER_INPUT", "content": "turn 2"}),
+        json!({"step_index": 3, "type": "PLANNER_RESPONSE", "tool_calls": [{"name": "run_command"}]}),
+    ]
+    .iter()
+    .map(Value::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    assert_eq!(last_response_in(&jsonl), "");
+}
+
+#[test]
+fn stop_user_canceled_does_not_read_transcript_preview() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("transcript.jsonl");
+    std::fs::write(
+        &path,
+        [
+            json!({"step_index": 0, "type": "USER_INPUT", "content": "turn 1"}),
+            json!({"step_index": 1, "type": "PLANNER_RESPONSE", "content": "Mid-turn text"}),
+        ]
+        .iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n"),
+    )
+    .unwrap();
+    let input = envelope(json!({
+        "hookEventName": "Stop",
+        "terminationReason": "USER_CANCELED",
+        "transcriptPath": path.to_string_lossy(),
+    }));
+    match AgyAdapter.parse("stop", &input).unwrap() {
+        AgentEvent::Stop { last_message, .. } => assert_eq!(last_message, ""),
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+#[test]
 fn stop_error_becomes_stop_failure() {
     let input = envelope(json!({"terminationReason": "ERROR", "error": "quota exceeded"}));
     match AgyAdapter.parse("stop", &input).unwrap() {
@@ -207,8 +248,10 @@ fn activity_log_normalizes_run_command() {
             tool_name,
             tool_input,
             tool_response,
+            from_subagent,
         } => {
             assert_eq!(tool_name, "Bash");
+            assert!(!from_subagent);
             assert_eq!(tool_input["command"], "echo done");
             assert_eq!(tool_input["CommandLine"], "echo done");
             assert_eq!(
@@ -236,6 +279,7 @@ fn activity_log_normalizes_file_tools_and_keeps_errors() {
                 tool_name,
                 tool_input,
                 tool_response,
+                ..
             } => {
                 assert_eq!(tool_name, canonical);
                 assert_eq!(tool_input["file_path"], "/home/user/project/src/main.rs");
@@ -243,6 +287,58 @@ fn activity_log_normalizes_file_tools_and_keeps_errors() {
             }
             other => panic!("unexpected {other:?}"),
         }
+    }
+}
+
+#[test]
+fn activity_log_normalizes_subagent_messaging_and_mcp_tools() {
+    let subagent = envelope(json!({
+        "toolCall": {
+            "name": "invoke_subagent",
+            "args": {"Role": "Codebase Researcher", "TypeName": "research"},
+        }
+    }));
+    match AgyAdapter.parse("activity-log", &subagent).unwrap() {
+        AgentEvent::ActivityLog {
+            tool_name,
+            tool_input,
+            ..
+        } => {
+            assert_eq!(tool_name, "Agent");
+            assert_eq!(tool_input["description"], "Codebase Researcher");
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+
+    let msg = envelope(json!({
+        "toolCall": {
+            "name": "send_message",
+            "args": {"Recipient": "conv-123", "Message": "done"},
+        }
+    }));
+    match AgyAdapter.parse("activity-log", &msg).unwrap() {
+        AgentEvent::ActivityLog {
+            tool_name,
+            tool_input,
+            ..
+        } => {
+            assert_eq!(tool_name, "SendMessage");
+            assert_eq!(tool_input["to"], "conv-123");
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+
+    let mcp = envelope(json!({
+        "toolCall": {
+            "name": "call_mcp_tool",
+            "args": {"ServerName": "linear", "ToolName": "get_issue", "Arguments": {}},
+        }
+    }));
+    match AgyAdapter.parse("activity-log", &mcp).unwrap() {
+        AgentEvent::ActivityLog { tool_name, .. } => {
+            assert_eq!(tool_name, "mcp__linear__get_issue");
+        }
+        other => panic!("unexpected {other:?}"),
     }
 }
 

@@ -638,13 +638,17 @@ fn detect_agy_permission_mode(args: &str) -> PermissionMode {
     if tokens.contains(&"--dangerously-skip-permissions") {
         return PermissionMode::BypassPermissions;
     }
-    let mode = tokens.iter().enumerate().find_map(|(i, t)| {
-        t.strip_prefix("--mode=").or_else(|| {
-            (*t == "--mode")
-                .then(|| tokens.get(i + 1).copied())
-                .flatten()
+    let mode = tokens
+        .iter()
+        .enumerate()
+        .filter_map(|(i, t)| {
+            t.strip_prefix("--mode=").or_else(|| {
+                (*t == "--mode")
+                    .then(|| tokens.get(i + 1).copied())
+                    .flatten()
+            })
         })
-    });
+        .next_back();
     match mode {
         Some("plan") => PermissionMode::Plan,
         Some("auto") => PermissionMode::Auto,
@@ -953,6 +957,7 @@ mod tests {
             ("agy --mode plan", PermissionMode::Plan),
             ("agy --mode=auto", PermissionMode::Auto),
             ("agy --mode accept-edits", PermissionMode::AcceptEdits),
+            ("agy --mode plan --mode auto", PermissionMode::Auto),
             ("agy --model gemini --mode", PermissionMode::Default),
             ("agy", PermissionMode::Default),
         ];

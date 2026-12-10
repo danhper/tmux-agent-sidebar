@@ -42,42 +42,45 @@ pub(super) fn handle_activity_log(
     tool_name: &str,
     tool_input: &serde_json::Value,
     tool_response: &serde_json::Value,
+    from_subagent: bool,
 ) -> i32 {
     let label = extract_tool_label(tool_name, tool_input, tool_response);
-    if is_background_bash(tool_name, tool_input) {
-        let stored = if label.is_empty() {
-            tmux::BG_CMD_PLACEHOLDER
-        } else {
-            label.as_str()
-        };
-        tmux::set_pane_option(pane, tmux::PANE_BG_CMD, &sanitize_tmux_value(stored));
-    }
-
-    let current_status = tmux::get_pane_option_value(pane, tmux::PANE_STATUS);
-    if current_status != "running" && !current_status.is_empty() {
-        set_status(pane, "running");
-        if current_status == "waiting" {
-            tmux::unset_pane_option(pane, tmux::PANE_ATTENTION);
-            tmux::unset_pane_option(pane, tmux::PANE_WAIT_REASON);
+    if !from_subagent {
+        if is_background_bash(tool_name, tool_input) {
+            let stored = if label.is_empty() {
+                tmux::BG_CMD_PLACEHOLDER
+            } else {
+                label.as_str()
+            };
+            tmux::set_pane_option(pane, tmux::PANE_BG_CMD, &sanitize_tmux_value(stored));
         }
-        let existing_started = tmux::get_pane_option_value(pane, tmux::PANE_STARTED_AT);
-        if existing_started.is_empty() {
-            tmux::set_pane_option(pane, tmux::PANE_STARTED_AT, &now_epoch_secs().to_string());
-        }
-    }
 
-    // Update permission mode when plan mode tools are used.
-    // Same parent-protection rule as `set_agent_meta`: a subagent that
-    // enters/exits plan mode must not flip the parent pane's badge.
-    if pane_writes_allowed(pane) {
-        match tool_name {
-            "EnterPlanMode" => {
-                tmux::set_pane_option(pane, tmux::PANE_PERMISSION_MODE, "plan");
+        let current_status = tmux::get_pane_option_value(pane, tmux::PANE_STATUS);
+        if current_status != "running" && !current_status.is_empty() {
+            set_status(pane, "running");
+            if current_status == "waiting" {
+                tmux::unset_pane_option(pane, tmux::PANE_ATTENTION);
+                tmux::unset_pane_option(pane, tmux::PANE_WAIT_REASON);
             }
-            "ExitPlanMode" => {
-                tmux::set_pane_option(pane, tmux::PANE_PERMISSION_MODE, "default");
+            let existing_started = tmux::get_pane_option_value(pane, tmux::PANE_STARTED_AT);
+            if existing_started.is_empty() {
+                tmux::set_pane_option(pane, tmux::PANE_STARTED_AT, &now_epoch_secs().to_string());
             }
-            _ => {}
+        }
+
+        // Update permission mode when plan mode tools are used.
+        // Same parent-protection rule as `set_agent_meta`: a subagent that
+        // enters/exits plan mode must not flip the parent pane's badge.
+        if pane_writes_allowed(pane) {
+            match tool_name {
+                "EnterPlanMode" => {
+                    tmux::set_pane_option(pane, tmux::PANE_PERMISSION_MODE, "plan");
+                }
+                "ExitPlanMode" => {
+                    tmux::set_pane_option(pane, tmux::PANE_PERMISSION_MODE, "default");
+                }
+                _ => {}
+            }
         }
     }
 
@@ -224,6 +227,7 @@ mod tests {
             "Read",
             &json!({"file_path": "/home/user/src/main.rs"}),
             &Value::Null,
+            false,
         );
 
         let content = fs::read_to_string(&path).unwrap();
@@ -243,6 +247,7 @@ mod tests {
             "Bash",
             &json!({"command": "npm run dev", "run_in_background": true}),
             &Value::Null,
+            false,
         );
 
         assert_eq!(
@@ -265,6 +270,7 @@ mod tests {
             "Bash",
             &json!({"run_in_background": true}),
             &Value::Null,
+            false,
         );
 
         assert_eq!(
@@ -286,6 +292,7 @@ mod tests {
             "Bash",
             &json!({"command": "cat a.log | grep foo\nbar", "run_in_background": true}),
             &Value::Null,
+            false,
         );
 
         let stored = tmux::test_mock::get(pane_id, tmux::PANE_BG_CMD).unwrap_or_default();
@@ -310,6 +317,7 @@ mod tests {
             "Read",
             &json!({"file_path": "/home/user/src/main.rs"}),
             &Value::Null,
+            false,
         );
 
         assert_eq!(
@@ -338,6 +346,7 @@ mod tests {
             "Read",
             &json!({"file_path": "/home/user/src/main.rs"}),
             &Value::Null,
+            false,
         );
 
         assert_eq!(
@@ -358,7 +367,7 @@ mod tests {
         // With the adapter pattern, empty tool_name is filtered by the adapter
         // before reaching handle_activity_log. We still test that handle_activity_log
         // writes an entry even with empty tool_name (label extraction handles it).
-        let result = handle_activity_log(pane_id, "", &Value::Null, &Value::Null);
+        let result = handle_activity_log(pane_id, "", &Value::Null, &Value::Null, false);
         assert_eq!(result, 0);
         // Empty tool_name still writes an entry now (adapter filters upstream)
     }
@@ -374,6 +383,7 @@ mod tests {
             "Edit",
             &json!({"file_path": "/a/b/test.rs"}),
             &Value::Null,
+            false,
         );
 
         let content = fs::read_to_string(&path).unwrap();
@@ -387,7 +397,7 @@ mod tests {
         let path = crate::activity::log_file_path(pane_id);
         let _ = fs::remove_file(&path);
 
-        handle_activity_log(pane_id, "UnknownTool", &Value::Null, &Value::Null);
+        handle_activity_log(pane_id, "UnknownTool", &Value::Null, &Value::Null, false);
 
         let content = fs::read_to_string(&path).unwrap();
         assert!(content.contains("|UnknownTool|"));
@@ -405,6 +415,7 @@ mod tests {
             "TaskCreate",
             &json!({"subject": "Fix bug"}),
             &json!({"task": {"id": "42"}}),
+            false,
         );
 
         let content = fs::read_to_string(&path).unwrap();
@@ -421,12 +432,39 @@ mod tests {
 
         // A subagent's EnterPlanMode tool use must not flip the parent
         // badge to "plan".
-        handle_activity_log(pane, "EnterPlanMode", &Value::Null, &Value::Null);
+        handle_activity_log(pane, "EnterPlanMode", &Value::Null, &Value::Null, false);
 
         assert_eq!(
             tmux::test_mock::get(pane, tmux::PANE_PERMISSION_MODE).as_deref(),
             Some("default"),
             "child EnterPlanMode must not overwrite parent's permission_mode"
         );
+    }
+
+    #[test]
+    fn handle_activity_log_subagent_logs_without_mutating_parent_status() {
+        let _guard = tmux::test_mock::install();
+        let pane_id = "%CLI_SUBAGENT_IDLE";
+        let path = crate::activity::log_file_path(pane_id);
+        let _ = fs::remove_file(&path);
+        tmux::test_mock::set(pane_id, tmux::PANE_STATUS, "idle");
+
+        handle_activity_log(
+            pane_id,
+            "Read",
+            &json!({"file_path": "/home/user/src/lib.rs"}),
+            &Value::Null,
+            true,
+        );
+
+        assert_eq!(
+            tmux::test_mock::get(pane_id, tmux::PANE_STATUS).as_deref(),
+            Some("idle"),
+            "subagent PostToolUse must not flip an idle parent pane back to running"
+        );
+        assert!(!tmux::test_mock::contains(pane_id, tmux::PANE_STARTED_AT));
+        let content = fs::read_to_string(&path).unwrap();
+        assert!(content.contains("|Read|lib.rs"));
+        fs::remove_file(&path).ok();
     }
 }

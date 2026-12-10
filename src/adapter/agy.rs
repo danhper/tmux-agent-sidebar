@@ -101,9 +101,18 @@ fn is_subagent(input: &Value) -> bool {
 
 /// agy tool names are snake_case step types (`run_command`, `read_file`,
 /// …). Map the known ones onto the shared [`CanonicalTool`] vocabulary so
-/// the activity-log label extractor and colour table apply; everything
-/// else (`call_mcp_tool`, `update_steps`, …) passes through verbatim.
-fn normalize_tool_name(raw: &str) -> String {
+/// the activity-log label extractor and colour table apply, and format
+/// `call_mcp_tool` invocations as `mcp__<server>__<tool>` when both names
+/// are present. Everything else (`update_steps`, …) passes through verbatim.
+fn normalize_tool_name(raw: &str, args: &Value) -> String {
+    if raw == "call_mcp_tool" {
+        let server = json_str(args, "ServerName");
+        let tool = json_str(args, "ToolName");
+        if !server.is_empty() && !tool.is_empty() {
+            return format!("mcp__{server}__{tool}");
+        }
+        return raw.to_string();
+    }
     let canonical = match raw {
         "run_command" => CanonicalTool::Bash,
         "read_file" | "view_file" => CanonicalTool::Read,
@@ -114,6 +123,8 @@ fn normalize_tool_name(raw: &str) -> String {
         "search_web" => CanonicalTool::WebSearch,
         "read_url_content" => CanonicalTool::WebFetch,
         "ask_question" => CanonicalTool::AskUserQuestion,
+        "invoke_subagent" => CanonicalTool::Agent,
+        "send_message" => CanonicalTool::SendMessage,
         other => return other.to_string(),
     };
     canonical.as_str().to_string()
@@ -136,6 +147,8 @@ fn normalize_tool_input(tool_name: &str, input: Value) -> Value {
         "Glob" => &[("Pattern", "pattern")],
         "WebSearch" => &[("Query", "query")],
         "WebFetch" => &[("Url", "url")],
+        "Agent" => &[("Role", "description"), ("TypeName", "description")],
+        "SendMessage" => &[("Recipient", "to")],
         _ => &[],
     };
     for (src, dst) in rewrites {
@@ -178,10 +191,13 @@ fn read_tail(path: &Path) -> Option<String> {
 
 fn last_response_in(jsonl: &str) -> String {
     // A partial first line (from seeking mid-file) simply fails to parse.
+    // Stop at the latest `USER_INPUT` boundary so an interrupted or canceled
+    // turn never leaks the previous turn's response.
     jsonl
         .lines()
         .rev()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .take_while(|step| json_str(step, "type") != "USER_INPUT")
         .find(|step| {
             json_str(step, "type") == "PLANNER_RESPONSE" && !json_str(step, "content").is_empty()
         })
@@ -220,7 +236,8 @@ impl EventAdapter for AgyAdapter {
                 })
             }
             "stop" => {
-                if json_str(input, "terminationReason") == "ERROR" {
+                let reason = json_str(input, "terminationReason");
+                if reason == "ERROR" {
                     let error = json_str(input, "error");
                     return Some(AgentEvent::StopFailure {
                         agent: AGY_AGENT.into(),
@@ -232,11 +249,16 @@ impl EventAdapter for AgyAdapter {
                         session_id: session_id(input),
                     });
                 }
+                let last_message = if reason == "USER_CANCELED" {
+                    String::new()
+                } else {
+                    last_response(json_str(input, "transcriptPath"))
+                };
                 Some(AgentEvent::Stop {
                     agent: AGY_AGENT.into(),
                     cwd: agy_cwd(input),
                     permission_mode: String::new(),
-                    last_message: last_response(json_str(input, "transcriptPath")),
+                    last_message,
                     response: None,
                     worktree: None,
                     agent_id: None,
@@ -252,8 +274,9 @@ impl EventAdapter for AgyAdapter {
                 if raw_name.is_empty() {
                     return None;
                 }
-                let tool_name = normalize_tool_name(raw_name);
-                let tool_input = normalize_tool_input(&tool_name, json_value_or_null(call, "args"));
+                let raw_args = json_value_or_null(call, "args");
+                let tool_name = normalize_tool_name(raw_name, &raw_args);
+                let tool_input = normalize_tool_input(&tool_name, raw_args);
                 let mut response = Map::new();
                 response.insert("result".into(), json_value_or_null(input, "result"));
                 let error = json_str(input, "error");
@@ -264,6 +287,7 @@ impl EventAdapter for AgyAdapter {
                     tool_name,
                     tool_input,
                     tool_response: Value::Object(response),
+                    from_subagent: is_subagent(input),
                 })
             }
             _ => None,

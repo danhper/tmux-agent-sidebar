@@ -184,6 +184,7 @@ impl EventAdapter for CursorAdapter {
                     tool_name: normalize_tool_name(raw_name),
                     tool_input: json_value_or_null(input, "tool_input"),
                     tool_response: parse_tool_output(input),
+                    from_subagent: false,
                 })
             }
             _ => None,
@@ -426,6 +427,7 @@ mod tests {
                 tool_name,
                 tool_input,
                 tool_response,
+                ..
             } => {
                 assert_eq!(tool_name, "Bash");
                 assert_eq!(tool_input["command"], "echo probe-ok");
@@ -449,6 +451,7 @@ mod tests {
                 tool_name,
                 tool_input,
                 tool_response,
+                ..
             } => {
                 assert_eq!(tool_name, "Write");
                 assert_eq!(tool_input["file_path"], "/home/user/project/note.txt");

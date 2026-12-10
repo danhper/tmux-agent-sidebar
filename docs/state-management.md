@@ -103,7 +103,7 @@ Per-pane file-based state:
 | `tmux_pane` | Once at startup | This sidebar's own tmux pane ID |
 | `pane_states.seen` | Every 1s | Set of pane IDs that have been seen as agents (bundled with `pane_states.map` under the `PaneRuntimeMap` wrapper) |
 | `version_notice` | Once at startup (bg fetch) | GitHub release update notice, `None` when up-to-date |
-| `sessions.names` | Every 10s (background thread) | `session_id → title` map; Claude live names and transcript titles, Codex's session index, and OpenCode's session database, scanned by `session_poll_loop` in `app/workers.rs` |
+| `sessions.names` | Every 10s (background thread) | `session_id → title` map; Claude live names and transcript titles, Codex's session index, OpenCode's session database, and agy's conversation summaries database, scanned by `session_poll_loop` in `app/workers.rs` |
 | `sessions.dirty` | On title map update or tmux snapshot / application tick | Reapplies cached titles to fresh pane objects, then clears the flag |
 | `codex_threads` | Every 2s (background thread) | Read-only metadata for loaded local Codex daemon threads; selected client IDs bind these to tmux panes |
 
@@ -120,8 +120,11 @@ wins. OpenCode titles come from the `session` table of its SQLite database
 opened read-only with a short busy timeout; a missing, locked, or unreadable
 database simply yields no titles. OpenCode's `New session - <timestamp>` and
 `Child session - <timestamp>` placeholders are ignored until a real title is
-generated. Missing titles retain the agent-name fallback. Cursor and agy title lookup
-is not implemented.
+generated. agy titles come from the `conversation_summaries` table of
+`~/.gemini/antigravity-cli/conversation_summaries.db`, opened read-only with
+the same busy-timeout fallback; empty titles are skipped until agy generates
+or saves one. Missing titles retain the agent-name fallback. Cursor title
+lookup is not implemented.
 
 Codex daemon metadata is polled off-thread every two seconds through the existing
 local Unix WebSocket control socket. Each tmux snapshot includes `pane_title`;

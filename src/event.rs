@@ -87,6 +87,11 @@ pub enum AgentEvent {
         tool_name: String,
         tool_input: Value,
         tool_response: Value,
+        /// `true` when the tool ran inside a subagent conversation. Subagent
+        /// tool calls are still appended to the activity log, but must not
+        /// mutate the parent pane's status, background command, or permission
+        /// mode (e.g., flipping an idle parent pane back to `running`).
+        from_subagent: bool,
     },
     PermissionDenied {
         agent: String,

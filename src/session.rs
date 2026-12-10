@@ -43,7 +43,11 @@ impl SessionNameScanner {
             .unwrap_or_else(|| home.join(".local").join("share"))
             .join("opencode")
             .join("opencode.db");
-        self.scan_paths(&claude_homes, &codex_home, &opencode_db)
+        let agy_db = home
+            .join(".gemini")
+            .join("antigravity-cli")
+            .join("conversation_summaries.db");
+        self.scan_paths(&claude_homes, &codex_home, &opencode_db, &agy_db)
     }
 
     fn scan_paths(
@@ -51,6 +55,7 @@ impl SessionNameScanner {
         claude_homes: &[PathBuf],
         codex_home: &Path,
         opencode_db: &Path,
+        agy_db: &Path,
     ) -> HashMap<String, String> {
         let mut names = HashMap::new();
         let mut live_sessions = HashSet::new();
@@ -112,8 +117,43 @@ impl SessionNameScanner {
             }
         }
         names.extend(opencode_titles(opencode_db));
+        names.extend(agy_titles(agy_db));
         names
     }
+}
+
+/// Read persisted agy (Antigravity CLI) conversation titles from
+/// `~/.gemini/antigravity-cli/conversation_summaries.db`. Opened read-only with
+/// a short busy timeout; a missing, locked, or unexpected database yields no
+/// titles rather than an error.
+fn agy_titles(db: &Path) -> HashMap<String, String> {
+    let mut titles = HashMap::new();
+    if !db.is_file() {
+        return titles;
+    }
+    let Ok(conn) = rusqlite::Connection::open_with_flags(
+        db,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    ) else {
+        return titles;
+    };
+    let _ = conn.busy_timeout(Duration::from_millis(250));
+    let Ok(mut stmt) =
+        conn.prepare("SELECT conversation_id, title FROM conversation_summaries WHERE title != ''")
+    else {
+        return titles;
+    };
+    let Ok(rows) = stmt.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    }) else {
+        return titles;
+    };
+    for (id, title) in rows.map_while(Result::ok) {
+        if let Some(title) = clean(&title) {
+            titles.insert(id, title);
+        }
+    }
+    titles
 }
 
 /// Read persisted OpenCode session titles. The database is opened read-only

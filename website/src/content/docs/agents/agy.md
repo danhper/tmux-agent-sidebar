@@ -13,6 +13,7 @@ answers `{}` on stdout, as agy's protocol requires.
 ### Status and prompts
 
 - Live status from `SessionStart` / `PreInvocation` / `Stop`
+- Persisted conversation titles read from `~/.gemini/antigravity-cli/conversation_summaries.db`
 - Prompt text from `PreInvocation` (`lastUserInput`). Only the first model call of a turn (`invocationNum == 0`) is treated as a prompt submission
 - Response preview (`▷ …`) read from the last `PLANNER_RESPONSE` step of agy's transcript (`transcriptPath`)
 - Elapsed time since the last prompt
@@ -43,8 +44,9 @@ Inferred from the `agy` process arguments:
   `edit_file` / `replace_file_content` / `multi_replace_file_content` as `Edit`,
   `write_file` / `write_to_file` as `Write`, `grep_search` as `Grep`,
   `find_by_name` as `Glob`, `search_web` as `WebSearch`, `read_url_content` as
-  `WebFetch`, and `ask_question` as `AskUserQuestion`. Other tools keep their
-  name.
+  `WebFetch`, `ask_question` as `AskUserQuestion`, `invoke_subagent` as `Agent`,
+  `send_message` as `SendMessage`, and `call_mcp_tool` as
+  `mcp__<server>__<tool>`. Other tools keep their name.
 
 ## What is not available
 
@@ -55,7 +57,6 @@ Inferred from the `agy` process arguments:
 | Sub-agent tree               | Hooks fired inside agy sub-agents (`conversationId != rootConversationId`) are ignored for status, though their tool calls are still logged |
 | Task progress counter        | agy has no task-list hook                                                                                                        |
 | Worktree lifecycle tracking  | agy does not emit worktree create / remove hooks                                                                                 |
-| Persisted session titles     | Title lookup is not implemented for agy                                                                                          |
 
 ## Known limitations
 
